@@ -83,11 +83,11 @@ export class BotAI {
   _teamDiff(base, team) {
     const d = Object.assign({}, base);
     if (team === 't') {
-      d.aim = Math.min(0.97, base.aim + 0.13);
-      d.react = base.react * 0.68;
+      d.aim = Math.min(0.97, base.aim + 0.26);
+      d.react = base.react * 0.55;
     } else {
-      d.aim = Math.max(0.2, base.aim - 0.08);
-      d.react = base.react * 1.30;
+      d.aim = Math.max(0.2, base.aim - 0.16);
+      d.react = base.react * 1.6;
     }
     return d;
   }
@@ -139,7 +139,9 @@ export class BotAI {
       this.plan.site = g.botSitePlan.site;
       const kind = Math.random() < 0.25 && routes.t.longA ? 'longA' : this.plan.site;
       this.plan.route = routes.t[kind] || routes.t[this.plan.site];
-      this.plan.hold = pick((HOLD[def.id] || HOLD.dust2)[this.plan.site] || [{ x: 0, z: 0 }]);
+      // не сидим на точке удержания в глубине карты, берём площадку ближе к точке закладки
+      const holdPool = (HOLD[def.id] || HOLD.dust2)[this.plan.site] || [{ x: 0, z: 0 }];
+      this.plan.hold = pick(holdPool);
     } else {
       // CT: раскидываемся по точкам
       const ctRoutes = routes.ct;
@@ -182,8 +184,9 @@ export class BotAI {
     // бомба важнее боя: носитель идёт ставить, CT — разминировать, T — подобрать
     const optPriority = this._bombPriority();
     if (optPriority) {
-      // но если враг в упор — сначала отбиваемся
-      const closeEnemy = this.target && dist2d(this.p.pos, this.target.pos) < 7;
+      // носитель бомбы игнорирует перестрелки — его задача донести и поставить
+      const isCarrier = this.p.team === 't' && this.p.f.hasBomb;
+      const closeEnemy = this.target && dist2d(this.p.pos, this.target.pos) < (isCarrier ? 4 : 11);
       if (!closeEnemy) {
         this._objective(dt);
         this._applyInput(dt);
@@ -396,12 +399,19 @@ export class BotAI {
       }
       myD = dist2d(p.pos, target);
       const avg = n ? sum / n : myD;
-      if (n > 1 && myD + 9 < avg) {
-        // мы сильно впереди — притормаживаем и ждём остальных
-        p.input.forward = 0;
-        p.input.right = 0;
-        this._faceToward(target.x, target.z, dt, 0.8);
-        return;
+      // ждём остальных только на подходе, не в финальном заходе на точку
+      if (n > 1 && myD > 14 && myD + 9 < avg) {
+        // мы сильно впереди — притормаживаем, но не дольше 2.5 с:
+        // иначе залипаем навсегда, если остальные увязли в бою
+        this.waitT = (this.waitT || 0) + dt;
+        if (this.waitT < 2.5) {
+          p.input.forward = 0;
+          p.input.right = 0;
+          this._faceToward(target.x, target.z, dt, 0.8);
+          return;
+        }
+      } else {
+        this.waitT = 0;
       }
     }
     const d = dist2d(p.pos, target);
@@ -569,12 +579,14 @@ export class BotAI {
       this.strafeT = rand(0.4, 1.2);
       this.strafe *= Math.random() < 0.35 ? -1 : 1;
     }
-    // В бою НЕ идём вперёд на стрельбе — иначе разброс убивает всю точность
-    // (стоящие CT перестреливают наступающих T). Подходим только если далеко.
-    const forward = d > 34 ? 0.7 : 0;
-    const wantStrafe = d > 9 && d < 30 && Math.random() < 0.5 ? this.strafe : 0;
+    // В бою не бежим вперёд во время стрельбы — разброс съедает точность.
+    // Подходим только когда цель ещё далеко, иначе стоим и стреляем.
+    let forward = 0;
+    if (!p.input.fire && d > 25) forward = 0.9;
+    // носитель бомбы не должен вязнуть в перестрелке — ему важнее дойти до точки
+    if (p.f.hasBomb && d > 12) forward = 0.9;
     p.input.forward = forward;
-    p.input.right = wantStrafe;
+    p.input.right = 0;
     p.input.walk = false;
     // присед для точности на дистанции
     p.input.crouch = d > 12 && Math.random() < 0.02 ? !p.input.crouch : p.input.crouch;

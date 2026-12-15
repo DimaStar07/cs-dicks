@@ -466,7 +466,7 @@ export class Game {
     };
 
     // состав: игрок + боты своей команды, боты врагов
-    const teamSize = 5;
+    const teamSize = Math.max(1, Math.min(5, botCount + 1));
     make(team, true);
     for (let i = 1; i < teamSize; i++) make(team, false);
     for (let i = 0; i < teamSize; i++) make(team === 't' ? 'ct' : 't', false);
