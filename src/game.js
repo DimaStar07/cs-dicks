@@ -573,7 +573,7 @@ export class Game {
     this.emitState();
 
     if (m.scoreT >= 13 || m.scoreCT >= 13) {
-      setTimeout(() => this.endMatch(m.scoreT >= 13 ? 't' : 'ct', 'счёт'), 1200);
+      m.pendingMatchEnd = m.scoreT >= 13 ? 't' : 'ct';
     }
   }
 
@@ -616,9 +616,17 @@ export class Game {
       m.phaseT -= dt;
     } else if (m.phase === 'end') {
       m.phaseT -= dt;
-      if (m.phaseT <= 0 && !m.over) {
+      if (m.phaseT <= 0 && !m.over && !m.pendingMatchEnd) {
         this.startRound();
       }
+    }
+
+    // конец матча по счёту (через тик, а не setTimeout — иначе в ручном step не срабатывает)
+    if (m.pendingMatchEnd && m.phase === 'end' && m.phaseT <= ROUND.endDelay - 1.2) {
+      const w = m.pendingMatchEnd;
+      m.pendingMatchEnd = null;
+      this.endMatch(w, 'счёт');
+      return;
     }
 
     // управление игрока
@@ -1343,8 +1351,14 @@ export class Game {
     let view = this.player;
     if (this.player && !this.player.alive && this.spectate) view = this.spectate;
     if (!view) return;
-    // своё тело не показываем от первого лица (иначе камера внутри torso)
+    // своё тело не показываем от первого лица, и тело того, за кем наблюдаем тоже
     if (this.player) this.player.f.group.visible = !(view === this.player && view.alive);
+    // восстановить модель предыдущего объекта наблюдения
+    if (this._hiddenViewer && this._hiddenViewer !== view && this._hiddenViewer.alive) {
+      this._hiddenViewer.f.group.visible = true;
+    }
+    if (view !== this.player) { view.f.group.visible = false; this._hiddenViewer = view; }
+    else this._hiddenViewer = null;
     if (!view.alive) {
       // камера над телом
       const p = view.f.pos;

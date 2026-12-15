@@ -83,11 +83,11 @@ export class BotAI {
   _teamDiff(base, team) {
     const d = Object.assign({}, base);
     if (team === 't') {
-      d.aim = Math.min(0.97, base.aim + 0.10);
-      d.react = base.react * 0.72;
+      d.aim = Math.min(0.97, base.aim + 0.13);
+      d.react = base.react * 0.68;
     } else {
-      d.aim = Math.max(0.2, base.aim - 0.06);
-      d.react = base.react * 1.25;
+      d.aim = Math.max(0.2, base.aim - 0.08);
+      d.react = base.react * 1.30;
     }
     return d;
   }
@@ -386,6 +386,24 @@ export class BotAI {
   _followPathTo(target, dt, stopDist = 0.9) {
     if (!target) return;
     const p = this.p;
+    // Групповая синхронизация: не убегать одному вперёд — иначе T заходят по одному
+    // и их по очереди расстреливают на позициях CT.
+    if (p.team === 't') {
+      let sum = 0, n = 0, myD = 0;
+      for (const o of this.game.pawns) {
+        if (o.team !== 't' || !o.alive) continue;
+        sum += dist2d(o.pos, target); n++;
+      }
+      myD = dist2d(p.pos, target);
+      const avg = n ? sum / n : myD;
+      if (n > 1 && myD + 9 < avg) {
+        // мы сильно впереди — притормаживаем и ждём остальных
+        p.input.forward = 0;
+        p.input.right = 0;
+        this._faceToward(target.x, target.z, dt, 0.8);
+        return;
+      }
+    }
     const d = dist2d(p.pos, target);
     if (d < stopDist) {
       p.input.forward = 0; p.input.right = 0;
