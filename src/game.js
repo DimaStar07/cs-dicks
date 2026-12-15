@@ -1,0 +1,1807 @@
+// Ядро: матч, раунды, экономика, стрельба, бомба, гранаты, эффекты.
+// Всё считается на клиенте; для онлайна хост — авторитет (см. net.js).
+
+import * as THREE from 'three';
+import { MAPS, buildMap, CELL, MAP_HALF, N } from './maps.js';
+import { Fighter, TEAMS } from './character.js';
+import { WEAPONS, SHOP, GEAR, buildWorldWeapon, buildViewModel, weaponMuzzleOffset } from './weapons.js';
+import { AudioFX } from './audio.js';
+import BotAI from './bots.js';
+
+export const ROUND = {
+  freeze: 6.0,
+  live: 115,
+  bomb: 40,
+  plant: 3.2,
+  defuse: 10,
+  defuseKit: 5,
+  endDelay: 4.0,
+  winKill: 3250,
+  winBomb: 3500,
+  winDefuse: 3500,
+  winTime: 3250,
+  lossBase: 1400,
+  lossStep: 500,
+  plantBonus: 800,
+  maxRounds: 24,          // до 13 побед
+};
+
+export const DIFFICULTY = {
+  easy: { aim: 0.42, react: 0.55, spray: 0.5, speed: 0.85, fov: 0.55, name: 'ЛЕГКО' },
+  normal: { aim: 0.62, react: 0.34, spray: 0.68, speed: 1.0, fov: 0.7, name: 'НОРМА' },
+  hard: { aim: 0.8, react: 0.2, spray: 0.82, speed: 1.08, fov: 0.85, name: 'СЛОЖНО' },
+  insane: { aim: 0.92, react: 0.11, spray: 0.92, speed: 1.15, fov: 1.0, name: 'ЧЛЕН-БОГ' },
+};
+
+const BOT_NAMES = [
+  'Членозавр', 'Головка', 'Ствол', 'Шланг', 'Батон', 'Колбаса', 'Огурец',
+  'Кабан', 'Пельмень', 'Бублик', 'Хобот', 'Сарделька', 'Кабачок', 'Морковка',
+  'Баклажан', 'Палочка', 'Труба', 'Сосиска', 'Штырь', 'Кукуруза',
+];
+
+function rand(a, b) { return a + Math.random() * (b - a); }
+function pick(arr) { return arr[(Math.random() * arr.length) | 0]; }
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+// ---------------------------------------------------------------------------
+//  Игрок/бот: контроллер
+// ---------------------------------------------------------------------------
+class FighterPawn {
+  constructor(game, team, kind, name, isBot) {
+    this.game = game;
+    this.f = new Fighter(game.scene, team, kind, name);
+    this.isBot = isBot;
+    this.name = name;
+    this.team = team;
+    this.input = {
+      forward: 0, right: 0, jump: false, crouch: false, walk: false,
+      fire: false, alt: false, reload: false, use: false,
+      yaw: 0, pitch: 0, slot: null, drop: false,
+    };
+    this.alive = true;
+    this.respawnQueued = false;
+    this.recoil = { x: 0, y: 0 };
+    this.spreadHeat = 0;
+    this.blind = 0;
+    this.shake = 0;
+    this.lastDamageFrom = null;
+    this.plantProgress = 0;
+    this.defuseProgress = 0;
+    this.weaponKey = 'knife';
+    this.primary = null;
+    this.secondary = 'glock';
+    this.grenades = {};
+    this.armor = 0;
+    this.helmet = false;
+    this.defuser = false;
+    this.scoped = 0;
+    this.reloading = 0;
+    this.switchCd = 0;
+    this.autoReload = false;
+    this.grenadePending = null;
+    this.plantProgress = 0;
+    this.defuseProgress = 0;
+    this.bobT = 0;
+    this.stepT = 0;
+    this.footPhase = 0;
+    this.lastShotT = 0;
+    this.controller = null;
+  }
+
+  get pos() { return this.f.pos; }
+  set pos(v) { this.f.pos.copy(v); }
+
+  get eye() {
+    return new THREE.Vector3(
+      this.f.pos.x,
+      this.f.pos.y + this.f.eyeH - this.f.crouch * 0.42,
+      this.f.pos.z,
+    );
+  }
+
+  get eyeHeight() { return this.f.eyeH - this.f.crouch * 0.42; }
+
+  get weapon() {
+    return WEAPONS[this.weaponKey] || WEAPONS.knife;
+  }
+
+  get ammoNow() {
+    const w = this.weapon;
+    if (!w.mag) return Infinity;
+    return this.f.ammo[this.weaponKey] || 0;
+  }
+
+  resetForRound(spawn, yaw) {
+    this.f.respawn(spawn.x, spawn.z, yaw);
+    this.f.weapons = { primary: this.primary, secondary: this.secondary, knife: 'knife' };
+    this.f.alive = true;
+    this.alive = true;
+    this.recoil.x = 0; this.recoil.y = 0;
+    this.spreadHeat = 0;
+    this.blind = 0;
+    this.shake = 0;
+    this.plantProgress = 0;
+    this.defuseProgress = 0;
+    this.scoped = 0;
+    this.reloading = 0;
+    this.switchCd = 0;
+    this.autoReload = false;
+    this.fireCd = 0;
+    this.weaponKey = this.primary ? this.primary : this.secondary;
+    this.f.weapon = this.weaponKey;
+    this.f.ammo = {};
+    if (this.primary) this._ammoFor(this.primary, true);
+    this._ammoFor(this.secondary, true);
+    this.f.hasBomb = false;
+    this.f.hasDefuser = this.defuser;
+    this.f.armor = this.armor;
+    this.f.helmet = this.helmet;
+    this.f.hp = 100;
+    this.syncWeaponModel();
+    // НЕ трогаем f.hasBomb здесь: носитель бомбы назначается ДО сброса паунов,
+    // иначе бомба навсегда остаётся «carried» без носителя (баг: T никогда не ставят).
+  }
+
+  _ammoFor(key, full) {
+    const w = WEAPONS[key];
+    if (!w || !w.mag) return;
+    this.f.ammo[key] = w.mag;
+    this.f.ammo[key + ':reserve'] = full ? w.reserve : (this.f.ammo[key + ':reserve'] || 0);
+  }
+
+  refillAmmo() {
+    const w = this.weapon;
+    if (!w.mag) return;
+    const resKey = this.weaponKey + ':reserve';
+    const reserve = this.f.ammo[resKey] || 0;
+    const need = w.mag - (this.f.ammo[this.weaponKey] || 0);
+    if (need <= 0) return;
+    const take = Math.min(need, reserve);
+    this.f.ammo[this.weaponKey] = (this.f.ammo[this.weaponKey] || 0) + take;
+    this.f.ammo[resKey] = reserve - take;
+  }
+
+  /** Полный боезапас при покупке. */
+  giveWeapon(key) {
+    const w = WEAPONS[key];
+    if (!w) return;
+    if (w.slot === 'primary') {
+      this.primary = key;
+      this._ammoFor(key, true);
+      this.weaponKey = key;
+    } else if (w.slot === 'secondary') {
+      this.secondary = key;
+      this._ammoFor(key, true);
+      if (!this.primary) this.weaponKey = key;
+    } else if (w.slot === 'grenade') {
+      this.grenades[key] = Math.min(w.maxCarry || 1, (this.grenades[key] || 0) + 1);
+      return;
+    }
+    this.f.weapons.primary = this.primary;
+    this.f.weapons.secondary = this.secondary;
+    this.syncWeaponModel();
+  }
+
+  selectSlot(slot) {
+    if (slot === 1 && this.primary) this._switchTo(this.primary);
+    else if (slot === 2 && this.secondary) this._switchTo(this.secondary);
+    else if (slot === 3) this._switchTo('knife');
+    else if (slot >= 4) {
+      const keys = Object.keys(this.grenades).filter((k) => this.grenades[k] > 0);
+      if (keys[slot - 4]) this.grenadePending = keys[slot - 4];
+    }
+  }
+
+  _switchTo(key) {
+    if (this.weaponKey === key) return;
+    this.weaponKey = key;
+    this.reloading = 0;
+    this.switchCd = 0.32;
+    this.scoped = 0;
+    this.f.weapon = key;
+    this.syncWeaponModel();
+    if (this === this.game.player) {
+      this.game.audio.switchWeapon();
+      this.game._attachViewModel();
+    }
+  }
+
+  canBuy(key, team) {
+    const w = WEAPONS[key];
+    if (!w) return false;
+    if (w.team !== 'both' && w.team !== team) return false;
+    if (w.slot === 'grenade' && (this.grenades[key] || 0) >= (w.maxCarry || 1)) return false;
+    return true;
+  }
+
+  syncWeaponModel() {
+    const g = buildWorldWeapon(this.weaponKey);
+    this.f.setWeaponModel(g);
+    this.viewModel = buildViewModel(this.weaponKey);
+  }
+  aimDir() {
+    const yaw = this.input.yaw + this.recoil.x;
+    const pitch = this.input.pitch + this.recoil.y;
+    return new THREE.Vector3(
+      -Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch),
+    );
+  }
+
+  muzzleWorld() {
+    const dir = this.aimDir();
+    const eye = this.eye;
+    const right = new THREE.Vector3(dir.z, 0, -dir.x).normalize();
+    return eye.clone()
+      .addScaledVector(dir, 0.55)
+      .addScaledVector(right, 0.14)
+      .add(new THREE.Vector3(0, -0.12, 0));
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Игра
+// ---------------------------------------------------------------------------
+export class Game {
+  constructor(container, opts = {}) {
+    this.container = container;
+    this.audio = new AudioFX();
+    this.quality = opts.quality || 'high';
+    this.onEvent = opts.onEvent || (() => {});
+    this.onState = opts.onState || (() => {});
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : 1.6));
+    this.renderer.shadowMap.enabled = this.quality !== 'low';
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(74, 1, 0.06, 420);
+    this.viewScene = new THREE.Scene();
+    this.viewCamera = new THREE.PerspectiveCamera(58, 1, 0.01, 8);
+
+    this.clock = new THREE.Clock();
+    this.time = 0;
+    this.state = null;
+    this.map = null;
+    this.mapDef = null;
+    this.pawns = [];
+    this.player = null;
+    this.bots = [];
+    this.spectate = null;
+    this.projectiles = [];   // гранаты
+    this.tracers = [];
+    this.sparks = [];
+    this.smokes = [];
+    this.decals = [];
+    this.damageTexts = [];
+
+    this.effects = new Effects(this);
+
+    this.input = {
+      keys: new Set(),
+      mouseDown: false,
+      mouse2: false,
+      dx: 0, dy: 0,
+      locked: false,
+      wheel: 0,
+    };
+
+    this.settings = {
+      sens: 1.0,
+      fov: 74,
+      volume: 0.6,
+      showFps: true,
+    };
+
+    this._bindEvents();
+    this._resize();
+    window.addEventListener('resize', () => this._resize());
+
+    this.mode = 'idle';
+    this.lastFrame = performance.now();
+    this.fpsAvg = 60;
+    this._loop = this._loop.bind(this);
+    this._raf = null;
+  }
+
+  // ---------------------------------------------------------------- setup
+  _bindEvents() {
+    const el = this.renderer.domElement;
+    el.addEventListener('mousedown', (e) => {
+      if (!this.input.locked) return;
+      if (e.button === 0) this.input.mouseDown = true;
+      if (e.button === 2) this.input.mouse2 = true;
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.input.mouseDown = false;
+      if (e.button === 2) this.input.mouse2 = false;
+    });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('pointerlockchange', () => {
+      this.input.locked = document.pointerLockElement === el;
+      if (!this.input.locked) {
+        this.input.mouseDown = false;
+        this.input.mouse2 = false;
+        this.input.keys.clear();
+      }
+      this.onEvent({ type: 'lock', locked: this.input.locked });
+    });
+    document.addEventListener('mousemove', (e) => {
+      if (!this.input.locked) return;
+      this.input.dx += e.movementX || 0;
+      this.input.dy += e.movementY || 0;
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Tab') e.preventDefault();
+      this.input.keys.add(e.code);
+      this.onEvent({ type: 'keydown', code: e.code });
+      if (this.input.locked && ['Space', 'KeyB', 'KeyE', 'KeyR', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyG', 'KeyQ'].includes(e.code)) e.preventDefault();
+    });
+    window.addEventListener('keyup', (e) => this.input.keys.delete(e.code));
+    window.addEventListener('blur', () => { this.input.keys.clear(); this.input.mouseDown = false; });
+  }
+
+  requestLock() {
+    const el = this.renderer.domElement;
+    if (document.pointerLockElement !== el) {
+      try { el.requestPointerLock?.(); } catch {}
+    }
+  }
+
+  releaseLock() {
+    if (document.pointerLockElement) document.exitPointerLock?.();
+  }
+
+  _resize() {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.viewCamera.aspect = w / h;
+    this.viewCamera.updateProjectionMatrix();
+  }
+
+  // ---------------------------------------------------------------- map
+  loadMap(id) {
+    if (this.mapRoot) {
+      this.scene.remove(this.mapRoot);
+      this.mapRoot.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+      });
+    }
+    this.clearEntities();
+    this.mapDef = MAPS[id] || MAPS.dust2;
+    const m = buildMap(this.scene, this.renderer, this.mapDef);
+    this.mapRoot = m.root;
+    this.map = m;
+    this.scene.fog = this.scene.fog;
+    this._setupViewModel();
+    this._spawnPoints = [];
+    for (const team of ['t', 'ct']) {
+      // 5 точек вокруг спавна команды
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const base = this.map.spawn[team];
+        const p = this.map.grid.randomOpenNear(base.x + Math.cos(a) * 2.2, base.z + Math.sin(a) * 2.2, 2.4);
+        this._spawnPoints.push({ team, x: p.x, z: p.z });
+      }
+    }
+    return this.mapDef;
+  }
+
+  _setupViewModel() {
+    this.viewScene.clear();
+    const hemi = new THREE.HemisphereLight(0xfff0d8, 0x40372c, 2.0);
+    this.viewScene.add(hemi);
+    const key = new THREE.DirectionalLight(0xffffff, 2.4);
+    key.position.set(0.6, 1.2, 0.8);
+    this.viewScene.add(key);
+    const rim = new THREE.DirectionalLight(0x8fb8ff, 0.9);
+    rim.position.set(-1, 0.4, -1);
+    this.viewScene.add(rim);
+    this.viewModelRoot = new THREE.Group();
+    this.viewScene.add(this.viewModelRoot);
+  }
+
+  clearEntities() {
+    for (const p of this.pawns) p.f.dispose();
+    this.pawns.length = 0;
+    this.bots.length = 0;
+    this.player = null;
+    this.projectiles.length = 0;
+    this.tracers.length = 0;
+    this.effects.clear();
+    this.smokes.length = 0;
+    this.decals.length = 0;
+  }
+
+  // ---------------------------------------------------------------- match
+  startMatch({ team = 't', botCount = 4, difficulty = 'normal', mapId = 'dust2', mode = 'defusal' } = {}) {
+    this.audio.start();
+    this.audio.resume();
+    this.difficulty = DIFFICULTY[difficulty] || DIFFICULTY.normal;
+    this.loadMap(mapId);
+    this.clearEntities();
+    this.match = {
+      mapId, team, mode,
+      round: 0,
+      scoreT: 0, scoreCT: 0,
+      lossT: 0, lossCT: 0,
+      phase: 'buy',
+      phaseT: ROUND.freeze,
+      winner: null,
+      reason: '',
+      over: false,
+      startedAt: performance.now(),
+      halfSwapped: false,
+    };
+    this.bomb = { state: 'carried', pos: new THREE.Vector3(), timer: 0, carrier: null, defusing: null, plantedAt: 0, site: null, droppedAt: 0 };
+    this.pickupQueue = [];
+    this.roundKills = [];
+
+    const names = BOT_NAMES.slice().sort(() => Math.random() - 0.5);
+    let ni = 0;
+    const make = (tm, isPlayer) => {
+      const name = isPlayer ? 'ТЫ' : names[ni++ % names.length];
+      const pw = new FighterPawn(this, tm, isPlayer ? 'player' : 'bot', name, !isPlayer);
+      if (!isPlayer) pw.controller = new BotAI(this, pw);
+      else this.player = pw;
+      pw.money = 800;
+      pw.loadoutBought = false;
+      // стартовые пистолеты по команде
+      pw.secondary = tm === 't' ? 'glock' : 'usp';
+      pw.f.weapons.secondary = pw.secondary;
+      pw.weaponKey = 'knife';
+      pw.syncWeaponModel();
+      this.pawns.push(pw);
+      if (!isPlayer) this.bots.push(pw);
+      return pw;
+    };
+
+    // состав: игрок + боты своей команды, боты врагов
+    const teamSize = 5;
+    make(team, true);
+    for (let i = 1; i < teamSize; i++) make(team, false);
+    for (let i = 0; i < teamSize; i++) make(team === 't' ? 'ct' : 't', false);
+
+    this.mode = 'playing';
+    this.startRound(true);
+    if (this.player) this.player.f.group.visible = false;
+    this._attachViewModel();
+    if (!this._raf) this._loop();
+  }
+
+  startRound(first = false) {
+    const m = this.match;
+    m.round++;
+    if (m.round > ROUND.maxRounds) {
+      this.endMatch('НИЧЬЯ', 'лимит раундов');
+      return;
+    }
+    m.phase = 'buy';
+    m.phaseT = ROUND.freeze;
+    m.winner = null;
+    m.reason = '';
+
+    // бомба у случайного террориста (выдаём ПОСЛЕ сброса паунов — respawn() чистит hasBomb)
+    for (const p of this.pawns) p.f.hasBomb = false;
+    this.bomb.state = 'carried';
+    this.bomb.timer = 0;
+    this.bomb.site = null;
+    this.bomb.defusing = null;
+    if (this.bomb.mesh) { this.scene.remove(this.bomb.mesh); this.bomb.mesh = null; }
+
+    // позиции
+    for (const p of this.pawns) {
+      const pts = this._spawnPoints.filter((s) => s.team === p.team);
+      const pt = pts[(Math.random() * pts.length) | 0] || this.map.spawn[p.team];
+      const def = this.mapDef.spawns[p.team];
+      p.pos.set(pt.x, 0, pt.z);
+      p.input.yaw = def.yaw + rand(-0.25, 0.25);
+      p.input.pitch = 0;
+      p.resetForRound({ x: pt.x, z: pt.z }, p.input.yaw);
+      p.roundDead = false;
+      p.plantProgress = 0;
+      p.defuseProgress = 0;
+      if (p.controller) p.controller.onRoundStart();
+      if (!p.isBot) {
+        this.player = p;
+        this.spectate = null;
+      }
+    }
+    // назначаем носителя бомбы (после respawn, который сбрасывает hasBomb)
+    const ts = this.pawns.filter((p) => p.team === 't');
+    if (ts.length) {
+      const carrier = ts[(Math.random() * ts.length) | 0];
+      carrier.f.hasBomb = true;
+      carrier.f.roundDead = false;
+      this.bomb.carrier = carrier;
+    } else {
+      this.bomb.carrier = null;
+    }
+
+    // эффекты
+    this.projectiles.length = 0;
+    this.effects.clear();
+    this.smokes.length = 0;
+    for (const d of this.decals) { this.scene.remove(d); d.geometry.dispose(); }
+    this.decals.length = 0;
+    this.roundKills.length = 0;
+
+    this.onEvent({ type: 'roundStart', round: m.round, team: m.team });
+    this._attachViewModel();
+    this.emitState();
+  }
+
+  endRound(winner, reason) {
+    const m = this.match;
+    if (m.phase === 'end') return;
+    m.phase = 'end';
+    m.phaseT = ROUND.endDelay;
+    m.winner = winner;
+    m.reason = reason;
+
+    const winMoney = reason === 'bomb' ? ROUND.winBomb : reason === 'defuse' ? ROUND.winDefuse : ROUND.winKill;
+    if (winner === 't') {
+      m.scoreT++;
+      m.lossCT++;
+      m.lossT = 0;
+      for (const p of this.pawns) if (p.team === 't') p.money += winMoney;
+      for (const p of this.pawns) if (p.team === 'ct') p.money += ROUND.lossBase + (m.lossCT - 1) * ROUND.lossStep;
+    } else {
+      m.scoreCT++;
+      m.lossT++;
+      m.lossCT = 0;
+      for (const p of this.pawns) if (p.team === 'ct') p.money += winMoney;
+      for (const p of this.pawns) if (p.team === 't') p.money += ROUND.lossBase + (m.lossT - 1) * ROUND.lossStep;
+    }
+    // бонус за плант
+    if (reason === 'bomb' || (this.bomb.state === 'planted')) {
+      for (const p of this.pawns) if (p.team === 't') p.money += ROUND.plantBonus;
+    }
+    for (const p of this.pawns) p.money = clamp(p.money, 0, 16000);
+
+    this.audio.waveClear();
+    this.onEvent({ type: 'roundEnd', winner, reason, scoreT: m.scoreT, scoreCT: m.scoreCT });
+    this.emitState();
+
+    if (m.scoreT >= 13 || m.scoreCT >= 13) {
+      setTimeout(() => this.endMatch(m.scoreT >= 13 ? 't' : 'ct', 'счёт'), 1200);
+    }
+  }
+
+  endMatch(winner, reason) {
+    this.match.over = true;
+    this.mode = 'matchEnd';
+    this.onEvent({ type: 'matchEnd', winner, reason, scoreT: this.match.scoreT, scoreCT: this.match.scoreCT });
+    this.emitState();
+  }
+
+  // ---------------------------------------------------------------- loop
+  _loop() {
+    this._raf = requestAnimationFrame(this._loop);
+    const now = performance.now();
+    let dt = (now - this.lastFrame) / 1000;
+    this.lastFrame = now;
+    if (dt > 0.1) dt = 0.1;
+    if (dt <= 0) dt = 1 / 60;
+    this.fpsAvg = this.fpsAvg * 0.94 + (1 / dt) * 0.06;
+    this.time += dt;
+    this.step(dt);
+    this.render();
+  }
+
+  step(dt) {
+    if (this.mode === 'idle') return;
+    if (this.mode === 'paused') return;
+    const m = this.match;
+    if (!m) return;
+
+    if (m.phase === 'buy') {
+      m.phaseT -= dt;
+      if (m.phaseT <= 0) {
+        m.phase = 'live';
+        m.phaseT = ROUND.live;
+        this.audio.waveHorn();
+        this.onEvent({ type: 'live' });
+      }
+    } else if (m.phase === 'live') {
+      m.phaseT -= dt;
+    } else if (m.phase === 'end') {
+      m.phaseT -= dt;
+      if (m.phaseT <= 0 && !m.over) {
+        this.startRound();
+      }
+    }
+
+    // управление игрока
+    if (this.player && this.player.alive) this._applyInput(dt);
+
+    // боты
+    for (const b of this.bots) if (b.controller) b.controller.think(dt);
+
+    // движение паунов
+    for (const p of this.pawns) if (p.alive) this._movePawn(p, dt);
+
+    // бомба
+    this._updateBomb(dt);
+
+    // стрельба
+    for (const p of this.pawns) if (p.alive) this._updatePawnWeapon(p, dt);
+
+    this._updateProjectiles(dt);
+    this.effects.update(dt);
+    this._updateTimers(dt);
+
+    // проверка условий раунда
+    if (m.phase === 'live') {
+      const tAlive = this.pawns.some((p) => p.team === 't' && p.alive);
+      const ctAlive = this.pawns.some((p) => p.team === 'ct' && p.alive);
+      if (!tAlive && !ctAlive) this.endRound('ct', 'все мертвы');
+      else if (!tAlive && this.bomb.state !== 'planted') this.endRound('ct', 'все террористы мертвы');
+      else if (!ctAlive) this.endRound('t', 'все спецназовцы мертвы');
+      else if (m.phaseT <= 0 && this.bomb.state !== 'planted') this.endRound('ct', 'время');
+    }
+
+    if (this.player && !this.player.alive && this.spectate && m.phase !== 'end') {
+      // камера следует за живым союзником
+    }
+    this._updateCamera(dt);
+    this.emitState();
+  }
+
+  _updateTimers(dt) {
+    for (const p of this.pawns) {
+      p.blind = Math.max(0, p.blind - dt);
+      p.shake = Math.max(0, p.shake - dt * 2.4);
+    }
+  }
+
+  // ---------------------------------------------------------------- input
+  _applyInput(dt) {
+    const p = this.player;
+    const k = this.input.keys;
+    const inp = p.input;
+    if (document.pointerLockElement) {
+      const s = this.settings.sens * 0.0022;
+      inp.yaw -= this.input.dx * s;
+      inp.pitch -= this.input.dy * s;
+      inp.pitch = clamp(inp.pitch, -1.45, 1.45);
+    }
+    this.input.dx = 0; this.input.dy = 0;
+
+    inp.forward = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
+    inp.right = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+    inp.jump = k.has('Space');
+    inp.crouch = k.has('ControlLeft') || k.has('KeyC') || k.has('ShiftRight');
+    inp.walk = k.has('ShiftLeft');
+    inp.fire = this.input.mouseDown && this.match.phase !== 'buy';
+    inp.alt = this.input.mouse2;
+    inp.reload = false;
+    inp.use = k.has('KeyE');
+
+    // плант / разминирование
+    const b = this.bomb;
+    if (b.state === 'planted') {
+      if (p.team === 'ct' && inp.use && p.pos.distanceTo(b.pos) < 1.8) {
+        p.input.crouch = true;
+        const rate = p.defuser ? 1 / ROUND.defuseKit : 1 / ROUND.defuse;
+        p.defuseProgress += dt * rate;
+        if (p.defuseProgress >= 1) this.endRound('ct', 'defuse');
+      } else {
+        p.defuseProgress = Math.max(0, p.defuseProgress - dt * 2);
+      }
+    } else if (b.state === 'carried' && b.carrier === p) {
+      const site = this._siteAt(p.pos);
+      if (site && inp.use) {
+        p.plantProgress += dt / ROUND.plant;
+        p.input.crouch = true;
+        if (Math.random() < 0.15) this.onEvent({ type: 'plantTick' });
+        if (p.plantProgress >= 1) {
+          this.plantBomb(p, site);
+          p.plantProgress = 0;
+        }
+      } else {
+        p.plantProgress = Math.max(0, p.plantProgress - dt * 2);
+      }
+    }
+    if (this.input.pendingGrenade && !this.input.mouseDown) {
+      if (p.grenades[this.input.pendingGrenade] > 0) {
+        this.throwGrenade(p, this.input.pendingGrenade);
+      }
+      this.input.pendingGrenade = null;
+    }
+  }
+
+  // ---------------------------------------------------------------- движение
+  _movePawn(p, dt) {
+    const f = p.f;
+    const w = p.weapon;
+    const speedBase = 250 / 64;                 // ≈3.9 м/с
+    let speed = speedBase * (w.moveSpeed || 1);
+    if (p.input.walk) speed *= 0.52;
+    if (f.crouch > 0) speed *= 0.62;
+    if (p.scoped > 0) speed *= 0.55;
+
+    // цель по скорости (плавный разгон)
+    const fwd = new THREE.Vector3(-Math.sin(p.input.yaw), 0, -Math.cos(p.input.yaw));
+    const right = new THREE.Vector3(Math.cos(p.input.yaw), 0, -Math.sin(p.input.yaw));
+    const wish = new THREE.Vector3()
+      .addScaledVector(fwd, p.input.forward)
+      .addScaledVector(right, p.input.right);
+    if (wish.lengthSq() > 1) wish.normalize();
+    const wishSpeed = wish.length() * speed;
+
+    const accel = f.onGround ? 12 : 2.4;
+    f.vel.x += (wish.x * wishSpeed - f.vel.x) * Math.min(1, accel * dt);
+    f.vel.z += (wish.z * wishSpeed - f.vel.z) * Math.min(1, accel * dt);
+    if (wish.lengthSq() < 0.001 && f.onGround) {
+      f.vel.x *= Math.max(0, 1 - 9 * dt);
+      f.vel.z *= Math.max(0, 1 - 9 * dt);
+    }
+
+    if (p.input.jump && f.onGround) {
+      f.vel.y = 5.1;
+      f.onGround = false;
+      if (!p.isBot) this.audio.jump();
+    }
+
+    // гравитация
+    f.vel.y -= 20 * dt;
+    f.pos.addScaledVector(f.vel, dt);
+
+    // коллизии со стенами и пропсами
+    this.map.grid.collide(f.pos, f.radius);
+    for (const c of this.map.colliders) {
+      const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
+      const hx = c.hw + f.radius, hz = c.hd + f.radius;
+      if (Math.abs(dx) < hx && Math.abs(dz) < hz) {
+        // можно запрыгнуть на низкий ящик
+        if (f.pos.y + 0.01 < (c.h || c.step || 1.2) - 0.35 && f.vel.y <= 0.2) {
+          if (Math.abs(dx) / hx > Math.abs(dz) / hz) {
+            f.pos.x = c.x + Math.sign(dx || 0.001) * hx;
+            f.vel.x = 0;
+          } else {
+            f.pos.z = c.z + Math.sign(dz || 0.001) * hz;
+            f.vel.z = 0;
+          }
+        } else if (f.pos.y < (c.h || c.step || 1.2)) {
+          if (Math.abs(dx) / hx > Math.abs(dz) / hz) {
+            f.pos.x = c.x + Math.sign(dx || 0.001) * hx;
+            f.vel.x = 0;
+          } else {
+            f.pos.z = c.z + Math.sign(dz || 0.001) * hz;
+            f.vel.z = 0;
+          }
+        }
+      }
+    }
+
+    // пол/приземление
+    if (f.pos.y <= 0) {
+      if (!f.onGround && f.vel.y < -4) {
+        if (!p.isBot) this.audio.land();
+        this.effects.dust(f.pos.clone().setY(0.05), 4);
+      }
+      f.pos.y = 0;
+      f.vel.y = 0;
+      f.onGround = true;
+    }
+    // присед
+    const wantCrouch = p.input.crouch ? 1 : 0;
+    f.crouch += (wantCrouch - f.crouch) * Math.min(1, dt * 10);
+
+    // шаги
+    const sp = Math.hypot(f.vel.x, f.vel.z);
+    if (sp > 1.5 && f.onGround) {
+      p.footPhase += dt * sp * 1.7;
+      if (p.footPhase - p.stepT > 1.35) {
+        p.stepT = p.footPhase;
+        this.effects.dust(f.pos.clone(), 2, 0.35);
+        if (p === this.player) this._footstepSound();
+      }
+    }
+
+    f.yaw = p.input.yaw;
+    f.pitch = p.input.pitch;
+    f.syncVisual(dt);
+
+    // выход за пределы арены
+    const lim = MAP_HALF - 1;
+    f.pos.x = clamp(f.pos.x, -lim, lim);
+    f.pos.z = clamp(f.pos.z, -lim, lim);
+  }
+
+  _footstepSound() {
+    if (!this.audio.ctx) return;
+    if (Math.random() < 0.55) return;
+    this.audio._noiseHit({ dur: 0.06, peak: 0.05, freq: 620, q: 0.7, type: 'lowpass', sweep: 260 });
+  }
+
+  // ---------------------------------------------------------------- оружие
+  _updatePawnWeapon(p, dt) {
+    const f = p.f;
+    p.spreadHeat = Math.max(0, p.spreadHeat - dt * (p.input.fire ? 1.1 : 2.2));
+    p.recoil.x *= Math.max(0, 1 - dt * 4.5);
+    p.recoil.y *= Math.max(0, 1 - dt * 6.5);
+    if (p.reloading > 0) {
+      p.reloading -= dt;
+      if (p.reloading <= 0) {
+        p.reloading = 0;
+        p.refillAmmo();
+      }
+      return;
+    }
+    if (p.fireCd > 0) p.fireCd -= dt;
+    if (p.switchCd > 0) p.switchCd -= dt;
+
+    // перезарядка
+    if (p.input.reload || p.autoReload) {
+      p.input.reload = false;
+      p.autoReload = false;
+      const w = p.weapon;
+      if (w.mag && (p.f.ammo[p.weaponKey] || 0) < w.mag && (p.f.ammo[p.weaponKey + ':reserve'] || 0) > 0) {
+        p.reloading = w.reload;
+        p.scoped = 0;
+        if (p === this.player) this.audio.reload();
+      }
+    }
+
+    // прицеливание (снайперка)
+    if (p.weapon.scope && p === this.player) {
+      if (p.input.alt && !p._altPrev) {
+        p.scoped = p.scoped > 0 ? 0 : 1;
+      }
+      p._altPrev = p.input.alt;
+    } else p.scoped = 0;
+
+    if (!p.input.fire || p.switchCd > 0) return;
+    const w = p.weapon;
+    if (w.slot === 'grenade') { /* гранаты метаются по кнопке */ }
+    if (w.mag) {
+      const ammo = p.f.ammo[p.weaponKey] || 0;
+      if (ammo <= 0) {
+        if ((p.f.ammo[p.weaponKey + ':reserve'] || 0) > 0) p.autoReload = true;
+        return;
+      }
+    }
+    if (p.fireCd > 0) return;
+    const rate = w.rate || 0.5;
+    p.fireCd = rate;
+    this._firePawn(p);
+  }
+
+  _firePawn(p) {
+    const w = p.weapon;
+    const eye = p.eye;
+    let dir = p.aimDir();
+    // дрожание рук
+    const moving = Math.hypot(p.f.vel.x, p.f.vel.z);
+    const heat = p.spreadHeat;
+    const spread = (w.spread || 0.01) * (1 + heat * 2.6) * (1 + moving * 0.22) * (p.scoped ? 0.25 : 1) * (p.f.onGround ? 1 : 1.9);
+    const pellets = w.pellets || 1;
+
+    if (w.slot === 'knife') {
+      this._knifeAttack(p);
+      return;
+    }
+    if (w.mag) p.f.ammo[p.weaponKey]--;
+
+    const muzzle = p.muzzleWorld();
+    if (p === this.player) {
+      this.audio.seed();
+      this.cameraShake = Math.min(0.5, (this.cameraShake || 0) + (w.kick || 1) * 0.045);
+      this.effects.muzzleFlash(muzzle, dir, w.slot === 'primary' ? 1.2 : 0.8);
+    } else if (this._hearable(eye)) {
+      this.audio.seed();
+    }
+    // трассер
+    this.effects.tracer(muzzle, muzzle.clone().addScaledVector(dir, 1.2), 0.05);
+
+    let hitAny = false;
+    for (let i = 0; i < pellets; i++) {
+      const d = dir.clone();
+      const off = new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(spread);
+      d.add(off).normalize();
+      const res = this._castShot(p, eye, d, w.range || 60);
+      if (res.hit) hitAny = true;
+      this.effects.tracer(muzzle, res.point, 0.055, 0.9);
+    }
+    if (p === this.player) {
+      // отдача / разброс
+      p.recoil.y += (w.kick || 1) * 0.0075;
+      p.recoil.x += rand(-1, 1) * (w.kick || 1) * 0.0035;
+      p.spreadHeat = Math.min(3, p.spreadHeat + (w.kick || 1) * 0.55);
+      if (hitAny) this.onEvent({ type: 'hitmark' });
+    }
+    p.f.recoilT = 0.16;
+    this._recoilViewModel(p);
+    if (p.f.ammo[p.weaponKey] === 0 && (p.f.ammo[p.weaponKey + ':reserve'] || 0) > 0) p.autoReload = true;
+  }
+
+  _knifeAttack(p) {
+    const eye = p.eye;
+    const dir = p.aimDir();
+    let best = null, bestD = 2.6;
+    for (const o of this.pawns) {
+      if (!o.alive || o === p || o.team === p.team) continue;
+      const to = o.pos.clone().setY(o.f.eyeH * 0.6).sub(eye);
+      if (to.length() > bestD) continue;
+      if (to.normalize().dot(dir) < 0.55) continue;
+      best = o; bestD = to.length();
+    }
+    if (best) {
+      const head = Math.random() < 0.2;
+      this._damage(best, best === p ? 0 : (head ? 90 : 42), p, 'knife', head);
+      if (p === this.player) this.onEvent({ type: 'hitmark' });
+    }
+    if (p === this.player) this.audio.switchWeapon();
+    this.effects.tracer(eye, eye.clone().addScaledVector(dir, 1.0), 0.05, 0.4);
+  }
+
+  _castShot(src, eye, dir, range) {
+    // стены: шаг по сетке
+    let wallDist = range;
+    const wallHit = this._raycastWalls(eye, dir, range);
+    if (wallHit) wallDist = wallHit.dist;
+
+    let best = null, bestDist = wallDist;
+    for (const o of this.pawns) {
+      if (!o.alive || o === src || o.team === src.team) continue;
+      const hit = this._raySphere(eye, dir, o);
+      if (hit && hit.dist < bestDist) {
+        best = { pawn: o, dist: hit.dist, head: hit.head };
+        bestDist = hit.dist;
+      }
+    }
+    const point = eye.clone().addScaledVector(dir, Math.min(bestDist, range));
+    if (best) {
+      const w = src.weapon;
+      let dmg = w.damage || 30;
+      const falloff = w.falloff || 0;
+      const k = clamp(1 - (best.dist / (w.range || 60)) * falloff * 1.4, 0.18, 1);
+      dmg *= k;
+      this._damage(best.pawn, dmg, src, w.key, best.head);
+      const color = best.head ? 0xffe28a : 0xd94a3a;
+      this.effects.goo(point, dir, 6, best.head ? 1.4 : 0.8);
+    } else if (wallHit) {
+      this.effects.spark(wallHit.point, wallHit.normal);
+    }
+    return { hit: !!best, point, head: best ? best.head : false };
+  }
+
+  _raySphere(eye, dir, pawn) {
+    // приближение: цилиндр по телу + сфера головы
+    const bodyH = 1.25;
+    const feet = pawn.f.pos.clone();
+    const headC = feet.clone().setY(pawn.f.eyeH + 0.06 - pawn.f.crouch * 0.42);
+    // голова
+    const hd = new THREE.Vector3().subVectors(headC, eye);
+    const tHead = hd.dot(dir);
+    if (tHead > 0) {
+      const p = eye.clone().addScaledVector(dir, tHead);
+      if (p.distanceTo(headC) < 0.24) return { dist: tHead, head: true };
+    }
+    // тело (цилиндр)
+    const ox = eye.x - feet.x, oz = eye.z - feet.z;
+    const a = dir.x * dir.x + dir.z * dir.z;
+    if (a < 1e-6) return null;
+    const b = 2 * (ox * dir.x + oz * dir.z);
+    const c = ox * ox + oz * oz - pawn.f.radius * pawn.f.radius * 1.35;
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return null;
+    const t = (-b - Math.sqrt(disc)) / (2 * a);
+    if (t < 0) return null;
+    const y = eye.y + dir.y * t - feet.y;
+    if (y < 0.08 || y > bodyH + 0.2) return null;
+    return { dist: t, head: false };
+  }
+
+  _raycastWalls(eye, dir, range) {
+    // DDA по клеткам
+    const g = this.map.grid;
+    let x = eye.x, z = eye.z;
+    const maxT = range;
+    const step = 0.18;
+    let prev = new THREE.Vector3(x, eye.y, z);
+    for (let t = 0; t < maxT; t += step) {
+      x = eye.x + dir.x * t;
+      z = eye.z + dir.z * t;
+      const y = eye.y + dir.y * t;
+      if (y < 0.02 || y > 4.6) {
+        if (y < 0.02) {
+          return { dist: t, point: new THREE.Vector3(x, 0.02, z), normal: new THREE.Vector3(0, 1, 0) };
+        }
+        continue;
+      }
+      if (!g.openAt(x, z)) {
+        const n = new THREE.Vector3(prev.x - x, 0, prev.z - z).normalize();
+        return { dist: t, point: new THREE.Vector3(x, y, z), normal: n };
+      }
+      // пропсы
+      for (const c of this.map.colliders) {
+        if (Math.abs(x - c.x) < c.hw && Math.abs(z - c.z) < c.hd && y < (c.h || 1.2)) {
+          return { dist: t, point: new THREE.Vector3(x, y, z), normal: new THREE.Vector3(-dir.x, 0, -dir.z).normalize() };
+        }
+      }
+      prev.set(x, y, z);
+    }
+    return null;
+  }
+
+  _hearable(pos) {
+    if (!this.player) return false;
+    return pos.distanceTo(this.player.eye) < 34;
+  }
+
+  _damage(target, dmg, attacker, weaponKey, head) {
+    if (!target.alive) return;
+    const w = WEAPONS[weaponKey] || { armorPen: 0.6, headMul: 3.5 };
+    let d = dmg;
+    let armorDmg = 0;
+    if (head) d *= (w.headMul || 3.5);
+    if (target.f.armor > 0) {
+      const pen = w.armorPen ?? 0.6;
+      const raw = d;
+      const arm = Math.min(target.f.armor, raw * (1 - pen) * 0.9);
+      d = raw * (0.35 + pen * 0.65);
+      target.f.armor = Math.max(0, target.f.armor - arm);
+      armorDmg = arm;
+      d = Math.max(d - armorDmg * 0.35, raw * 0.22);
+    }
+    if (head && target.f.helmet) d *= 0.62;
+    target.f.hp -= d;
+    target.f.hitFlash = 0.16;
+    target.lastDamageFrom = attacker;
+    if (target === this.player) {
+      this.cameraShake = Math.min(1.2, (this.cameraShake || 0) + 0.45);
+      this.audio.hurt();
+      this.onEvent({ type: 'hurt', hp: Math.max(0, Math.round(target.f.hp)), dmg: Math.round(d), from: attacker ? attacker.name : '' });
+    } else if (attacker === this.player) {
+      this.onEvent({ type: 'damage', name: target.name, hp: Math.max(0, Math.round(target.f.hp)), head, dmg: Math.round(d) });
+    }
+    // бот чувствует урон
+    if (target.isBot && target.controller && attacker) target.controller.onDamaged(attacker);
+
+    if (target.f.hp <= 0) {
+      target.f.hp = 0;
+      this._killPawn(target, attacker, weaponKey, head);
+    }
+  }
+
+  _killPawn(target, attacker, weaponKey, head) {
+    if (!target.alive) return;
+    target.alive = false;
+    const impulse = new THREE.Vector3(
+      (target.pos.x - (attacker ? attacker.pos.x : target.pos.x)) * 0.3,
+      0,
+      (target.pos.z - (attacker ? attacker.pos.z : target.pos.z)) * 0.3,
+    );
+    target.f.die(impulse, target.input.yaw);
+    target.roundDead = true;
+    if (attacker) attacker.f.kills++;
+    target.f.deaths++;
+    if (attacker === this.player) {
+      this.audio.splat();
+      const w = WEAPONS[weaponKey];
+      this.onEvent({ type: 'kill', name: target.name, weapon: w ? w.name : weaponKey, head });
+      this.player.money = clamp(this.player.money + (weaponKey === 'knife' ? 1500 : 300), 0, 16000);
+    } else if (target === this.player) {
+      this.audio.death();
+      this.onEvent({ type: 'death', killer: attacker ? attacker.name : 'мир' });
+      // спектатор за союзника
+      const mate = this.pawns.find((p) => p.team === this.player.team && p.alive && !p.isBot) ||
+        this.pawns.find((p) => p.team === this.player.team && p.alive);
+      this.spectate = mate || null;
+    }
+
+    // выпавшая бомба
+    if (target.f.hasBomb) {
+      target.f.hasBomb = false;
+      this.bomb.state = 'dropped';
+      this.bomb.pos.copy(target.pos);
+      this.bomb.droppedAt = this.time;
+      this.bomb.carrier = null;
+      this._spawnBombMesh(target.pos);
+    }
+    // выпавшее оружие — упрощённо: подбор ботом
+    if (target.primary) {
+      this.pickupQueue.push({ key: target.primary, pos: target.pos.clone(), t: this.time });
+    }
+  }
+
+  // ---------------------------------------------------------------- бомба
+  _spawnBombMesh(pos) {
+    if (this.bomb.mesh) this.scene.remove(this.bomb.mesh);
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.34, 0.2, 0.22),
+      new THREE.MeshStandardMaterial({ color: 0x2c2a26, roughness: 0.7, metalness: 0.2 }),
+    );
+    body.castShadow = true;
+    g.add(body);
+    const light = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff3a1a }),
+    );
+    light.position.set(0.1, 0.11, 0);
+    g.add(light);
+    g.position.copy(pos).setY(0.11);
+    this.scene.add(g);
+    this.bomb.mesh = g;
+    this.bomb.light = light;
+  }
+
+  _updateBomb(dt) {
+    const b = this.bomb;
+    if (b.state === 'carried') {
+      if (b.carrier && b.carrier.alive) {
+        b.pos.copy(b.carrier.pos);
+        if (b.carrier === this.player) {
+          // подсказка о планте
+          const site = this._siteAt(this.player.pos);
+          this.onEvent({ type: 'bombCarrier', canPlant: !!site, site: site ? site.key : null });
+        }
+      } else if (b.carrier) {
+        b.state = 'dropped';
+        b.pos.copy(b.carrier.pos);
+        this.bomb.carrier = null;
+        this._spawnBombMesh(b.pos);
+      }
+    } else if (b.state === 'dropped') {
+      for (const p of this.pawns) {
+        if (!p.alive || p.team !== 't') continue;
+        if (p.pos.distanceTo(b.pos) < 1.4) {
+          b.state = 'carried';
+          b.carrier = p;
+          p.f.hasBomb = true;
+          if (b.mesh) { this.scene.remove(b.mesh); b.mesh = null; }
+          if (p === this.player) this.audio.pickup();
+          break;
+        }
+      }
+    } else if (b.state === 'planted') {
+      b.timer -= dt;
+      if (b.mesh && b.light) {
+        const blink = Math.sin(this.time * (b.timer < 10 ? 20 : 9)) > 0 ? 1 : 0.15;
+        b.light.material.color.setRGB(blink, blink * 0.16, 0.02);
+        if (b.timer < 10 && blink > 0.5 && Math.random() < 0.25) this.audio.seed();
+      }
+      if (b.timer <= 0) {
+        this._bombExplode();
+      }
+    }
+  }
+
+  _siteAt(pos) {
+    for (const s of this.mapDef.sites) {
+      if (Math.hypot(pos.x - s.x, pos.z - s.z) < s.r) return s;
+    }
+    return null;
+  }
+
+  tryPlant(p) {
+    if (this.bomb.state !== 'carried' || this.bomb.carrier !== p) return false;
+    const site = this._siteAt(p.pos);
+    if (!site) return false;
+    if (p.input.crouch) {
+      p.plantProgress += 1 / ROUND.plant;
+      p.f.crouch = Math.min(1, p.f.crouch + 0.02);
+    } else {
+      p.plantProgress = 0;
+    }
+    return p.plantProgress >= 1;
+  }
+
+  plantBomb(p, site) {
+    const b = this.bomb;
+    b.state = 'planted';
+    b.timer = ROUND.bomb;
+    b.plantedAt = this.time;
+    b.site = site;
+    b.carrier.f.hasBomb = false;
+    b.carrier = null;
+    p.f.hasBomb = false;
+    b.pos.copy(p.pos);
+    this._spawnBombMesh(p.pos);
+    this.audio.waveHorn();
+    this.onEvent({ type: 'planted', site: site.key });
+  }
+
+  _bombExplode() {
+    const b = this.bomb;
+    b.state = 'exploded';
+    this.effects.explosion(b.pos.clone(), 18);
+    this.audio.boom();
+    for (const p of this.pawns) {
+      if (!p.alive) continue;
+      const d = p.pos.distanceTo(b.pos);
+      if (d < 16) this._damage(p, 500 * (1 - d / 16), null, 'he', false);
+    }
+    if (b.mesh) { this.scene.remove(b.mesh); b.mesh = null; }
+    this.endRound('t', 'bomb');
+  }
+
+  // ---------------------------------------------------------------- гранаты
+  _updateProjectiles(dt) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const g = this.projectiles[i];
+      g.t += dt;
+      g.fuse -= dt;
+      g.vel.y -= (g.cfg.gravity || 14) * dt;
+      g.pos.addScaledVector(g.vel, dt);
+      // стены
+      const before = g.pos.clone();
+      this.map.grid.collide(g.pos, 0.1);
+      if (g.pos.distanceTo(before) > 0.001) {
+        g.vel.x *= -0.45; g.vel.z *= -0.45;
+        if (g.cfg.type === 'flash') g.vel.multiplyScalar(0.9);
+      }
+      if (g.pos.y <= 0.08) {
+        g.pos.y = 0.08;
+        g.vel.y *= -0.42;
+        g.vel.x *= 0.72; g.vel.z *= 0.72;
+        if (g.cfg.type === 'molotov') { g.vel.set(0, 0, 0); }
+      }
+      if (g.mesh) g.mesh.position.copy(g.pos);
+      if (g.fuse <= 0) {
+        this._detonate(g);
+        this.projectiles.splice(i, 1);
+        if (g.mesh) this.scene.remove(g.mesh);
+      }
+    }
+  }
+
+  throwGrenade(p, key) {
+    const w = WEAPONS[key];
+    if (!w || (p.grenades[key] || 0) <= 0) return;
+    p.grenades[key]--;
+    const dir = p.aimDir();
+    const eye = p.eye.clone();
+    const start = eye.clone().addScaledVector(dir, 0.45);
+    const vel = dir.clone().multiplyScalar(w.speed || 24);
+    vel.y += 2.2;
+    this._spawnGrenade(key, start, vel, p);
+    if (p === this.player) this.audio.launch();
+  }
+
+  _spawnGrenade(key, pos, vel, owner) {
+    const w = WEAPONS[key] || {};
+    const cfg = {
+      type: key === 'he' ? 'he' : key === 'flash' ? 'flash' : key === 'smoke' ? 'smoke' : 'molotov',
+      radius: w.radius || 6, damage: w.damage || 0, dps: w.dps || 0,
+      fuse: key === 'molotov' ? 0.75 : (w.fuse || 1.6),
+      gravity: 14, duration: w.duration || 0, blindTime: w.blindTime || 0,
+    };
+    let mesh = null;
+    if (key === 'smoke' || key === 'molotov') {
+      mesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.07, 0.17, 10),
+        new THREE.MeshStandardMaterial({ color: key === 'smoke' ? 0x5a6a58 : 0x8a3a1c, roughness: 0.8 }),
+      );
+    } else if (key === 'flash') {
+      mesh = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshStandardMaterial({ color: 0xd8d6b0, roughness: 0.4 }));
+    } else {
+      mesh = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 8), new THREE.MeshStandardMaterial({ color: 0x3a4a2a, roughness: 0.6, metalness: 0.3 }));
+    }
+    mesh.position.copy(pos);
+    this.scene.add(mesh);
+    this.projectiles.push({ key, cfg, pos: pos.clone(), vel: vel.clone(), fuse: cfg.fuse, t: 0, mesh, owner, bounces: 0 });
+  }
+
+  _detonate(g) {
+    const c = g.cfg;
+    if (c.type === 'he') {
+      this.effects.explosion(g.pos, c.radius);
+      this.audio.boom();
+      for (const p of this.pawns) {
+        if (!p.alive) continue;
+        const d = p.pos.distanceTo(g.pos);
+        if (d > c.radius) continue;
+        // не бьёт через стену
+        if (!this.map.grid.lineOfSight(g.pos.x, g.pos.z, p.pos.x, p.pos.z) && d > 1.5) continue;
+        const dmg = c.damage * (1 - d / c.radius) * 0.85;
+        this._damage(p, dmg, g.owner, 'he', false);
+      }
+    } else if (c.type === 'flash') {
+      this.effects.flash(g.pos);
+      this.audio.boom();
+      for (const p of this.pawns) {
+        if (!p.alive) continue;
+        const eye = p.eye;
+        const d = eye.distanceTo(g.pos);
+        if (d > c.radius) continue;
+        if (!this.map.grid.lineOfSight(g.pos.x, g.pos.z, p.pos.x, p.pos.z)) continue;
+        const dirTo = g.pos.clone().sub(eye).normalize();
+        const look = p.aimDir();
+        const facing = dirTo.dot(look);
+        if (facing > -0.2) p.blind = Math.max(p.blind, c.blindTime * (1 - d / c.radius) * (facing > 0.6 ? 1 : 0.5));
+      }
+    } else if (c.type === 'smoke') {
+      this.effects.smokeBlob(g.pos, c.radius, c.duration);
+      this.audio.goo();
+    } else if (c.type === 'molotov') {
+      this.effects.fireBlob(g.pos, c.radius, c.duration);
+      this.audio.boom();
+      this._addFire(g.pos, c.radius, c.duration, c.dps, g.owner);
+    }
+  }
+
+  _addFire(pos, radius, duration, dps, owner) {
+    this.smokes.push({ type: 'fire', pos: pos.clone(), r: radius, t: 0, dur: duration, dps, owner });
+  }
+
+  // ---------------------------------------------------------------- камера
+  _updateCamera(dt) {
+    let view = this.player;
+    if (this.player && !this.player.alive && this.spectate) view = this.spectate;
+    if (!view) return;
+    // своё тело не показываем от первого лица (иначе камера внутри torso)
+    if (this.player) this.player.f.group.visible = !(view === this.player && view.alive);
+    if (!view.alive) {
+      // камера над телом
+      const p = view.f.pos;
+      this.camera.position.set(p.x, p.y + 2.4, p.z);
+      this.camera.lookAt(this.bomb.state === 'planted' ? this.bomb.pos : p);
+      return;
+    }
+    const eye = view.eye;
+    const yaw = view.input.yaw + view.recoil.x;
+    const pitch = clamp(view.input.pitch + view.recoil.y, -1.45, 1.45);
+    const shake = view.shake;
+    let shakeX = 0, shakeY = 0;
+    if (this.cameraShake > 0) {
+      const s = this.cameraShake;
+      shakeX = rand(-1, 1) * s * 0.06;
+      shakeY = rand(-1, 1) * s * 0.06;
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 4.2);
+    }
+    this.camera.position.set(eye.x + shakeX, eye.y + shakeY, eye.z);
+    if (view.scoped > 0) {
+      this.camera.fov = Math.max(18, this.settings.fov * 0.32);
+    } else {
+      this.camera.fov = this.settings.fov + (view.f.vel.length() > 3 ? 1.4 : 0);
+    }
+    this.camera.updateProjectionMatrix();
+    const dir = new THREE.Vector3(
+      -Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch),
+    );
+    this.camera.lookAt(this.camera.position.clone().add(dir));
+    this._cameraDir = dir;
+    this._cameraYaw = yaw;
+
+    // вьюмодель
+    this._updateViewModel(view, dt);
+  }
+
+  _attachViewModel() {
+    const p = this.player;
+    if (!p) return;
+    this.viewModelRoot.clear();
+    this.viewGroup = new THREE.Group();
+    this.viewGroup.add(p.viewModel || buildViewModel(p.weaponKey));
+    this.viewModelRoot.add(this.viewGroup);
+    this._vmKick = 0;
+    this._vmSway = new THREE.Vector2();
+    this._vmSwapT = 0.25;
+  }
+
+  _recoilViewModel(p) {
+    if (p === this.player) this._vmKick = 1;
+  }
+
+  _updateViewModel(view, dt) {
+    if (!this.viewGroup) return;
+    this.viewModelRoot.visible = view === this.player && view.alive;
+    if (!this.viewModelRoot.visible) return;
+    const scoped = view.scoped > 0;
+    this.viewGroup.visible = !scoped;
+    const w = view.weapon;
+    const sp = Math.hypot(view.f.vel.x, view.f.vel.z);
+    this._vmSway = this._vmSway || new THREE.Vector2();
+    this._vmSway.x += ((view.input.yaw - (this._lastYaw || view.input.yaw)) * -6 - this._vmSway.x) * Math.min(1, dt * 8);
+    this._lastYaw = view.input.yaw;
+    const bob = Math.sin(view.footPhase * 1.4) * Math.min(0.02, sp * 0.006);
+
+    this.viewGroup.position.set(0.19 + this._vmSway.x * 0.2, -0.13 + bob, -0.34);
+    this.viewGroup.rotation.set(0.02, 0.26, 0.02);
+    this.viewGroup.scale.setScalar(0.58);
+    this._vmKick = Math.max(0, (this._vmKick || 0) - dt * 7);
+    this.viewGroup.position.z += this._vmKick * (w.kick || 1) * 0.035;
+    this.viewGroup.rotation.x = -this._vmKick * 0.07;
+    // перезарядка — опускание
+    if (view.reloading > 0) {
+      const k = Math.sin(Math.min(1, view.reloading / (w.reload || 2)) * Math.PI);
+      this.viewGroup.position.y -= k * 0.22;
+      this.viewGroup.rotation.x -= k * 0.55;
+    }
+    this.viewGroup.position.x += view.input.crouch ? 0.01 : 0;
+  }
+
+  // ---------------------------------------------------------------- рендер
+  render() {
+    this.effects.render();
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    if (this.viewModelRoot && this.viewModelRoot.visible) {
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.viewScene, this.viewCamera);
+      this.renderer.autoClear = true;
+    }
+    if (this.onFrame) this.onFrame(this);
+  }
+
+  // ---------------------------------------------------------------- сервис
+  emitState() {
+    if (this._stateT && performance.now() - this._stateT < 45) return;
+    this._stateT = performance.now();
+    const m = this.match;
+    if (!m) return;
+    const b = this.bomb;
+    const p = this.player;
+    let bombInfo = null;
+    if (b.state === 'planted') bombInfo = { timer: b.timer, site: b.site ? b.site.key : null };
+    else if (b.state === 'dropped') bombInfo = { dropped: true };
+    this.onState({
+      mode: this.mode,
+      phase: m.phase,
+      phaseT: m.phaseT,
+      round: m.round,
+      scoreT: m.scoreT,
+      scoreCT: m.scoreCT,
+      team: m.team,
+      money: p ? p.money : 0,
+      hp: p ? Math.max(0, Math.round(p.f.hp)) : 0,
+      armor: p ? Math.round(p.f.armor) : 0,
+      helmet: p ? p.f.helmet : false,
+      weapon: p ? p.weaponKey : 'knife',
+      weaponName: p ? p.weapon.name : '',
+      ammo: p ? (p.weapon.mag ? (p.f.ammo[p.weaponKey] || 0) : Infinity) : 0,
+      reserve: p ? (p.weapon.mag ? (p.f.ammo[p.weaponKey + ':reserve'] || 0) : 0) : 0,
+      reloading: p ? p.reloading > 0 : false,
+      alive: p ? p.alive : false,
+      blind: p ? p.blind : 0,
+      scoped: p ? p.scoped : 0,
+      spectating: p && !p.alive && this.spectate ? this.spectate.name : null,
+      bomb: bombInfo,
+      kills: p ? p.f.kills : 0,
+      deaths: p ? p.f.deaths : 0,
+      hasBomb: p ? p.f.hasBomb : false,
+      canPlant: p ? !!this._siteAt(p.pos) && this.bomb.state === 'carried' && this.bomb.carrier === p : false,
+      plantProgress: p ? p.plantProgress : 0,
+      defuseProgress: p ? p.defuseProgress : 0,
+      aliveT: this.pawns.filter((x) => x.team === 't' && x.alive).length,
+      aliveCT: this.pawns.filter((x) => x.team === 'ct' && x.alive).length,
+      pawns: this.pawns.map((x) => ({
+        name: x.name, team: x.team, alive: x.alive, hp: Math.max(0, Math.round(x.f.hp)),
+        x: x.pos.x, z: x.pos.z, yaw: x.input.yaw, isPlayer: x === this.player, isBot: x.isBot,
+        kills: x.f.kills, deaths: x.f.deaths, money: x.money, hasBomb: x.f.hasBomb,
+      })),
+      fps: Math.round(this.fpsAvg),
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Эффекты
+// ---------------------------------------------------------------------------
+class Effects {
+  constructor(game) {
+    this.game = game;
+    this.scene = game.scene;
+    this.items = [];
+    this.tracerPool = [];
+    this.pointLights = [];
+    this.grenadeFx = [];
+    this._initParticles();
+  }
+
+  _initParticles() {
+    // система искр
+    const count = 220;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    const size = new Float32Array(count);
+    const color = new Float32Array(count * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3).setUsage(THREE.DynamicDrawUsage));
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uScale: { value: 480 } },
+      vertexShader: `
+        attribute float aSize; attribute vec3 aColor;
+        varying vec3 vC;
+        void main(){
+          vC = aColor;
+          vec4 mv = modelViewMatrix * vec4(position,1.0);
+          gl_PointSize = aSize * (300.0 / -mv.z);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `
+        varying vec3 vC;
+        void main(){
+          vec2 p = gl_PointCoord - 0.5;
+          float d = dot(p,p);
+          if (d > 0.25) discard;
+          gl_FragColor = vec4(vC, 1.0 - d*4.0);
+        }`,
+    });
+    this.points = new THREE.Points(geo, mat);
+    this.points.frustumCulled = false;
+    this.scene.add(this.points);
+    this.pCount = count;
+    this.pData = new Array(count).fill(null).map(() => ({ life: 0, vel: new THREE.Vector3() }));
+    this.pPos = pos; this.pSize = size; this.pColor = color;
+    for (let i = 0; i < count; i++) { size[i] = 0; }
+  }
+
+  spawnParticle(pos, vel, color, size, life) {
+    const idx = this.pData.findIndex((p) => p.life <= 0);
+    if (idx < 0) return;
+    const d = this.pData[idx];
+    d.life = life; d.max = life;
+    d.vel.copy(vel) || d.vel.set(0, 0, 0);
+    this.pPos[idx * 3] = pos.x;
+    this.pPos[idx * 3 + 1] = pos.y;
+    this.pPos[idx * 3 + 2] = pos.z;
+    this.pSize[idx] = size;
+    this.pColor[idx * 3] = color.r;
+    this.pColor[idx * 3 + 1] = color.g;
+    this.pColor[idx * 3 + 2] = color.b;
+  }
+
+  tracer(from, to, life = 0.06, alpha = 1) {
+    const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xffe6a8, transparent: true, opacity: 0.75 * alpha, depthWrite: false,
+    });
+    const line = new THREE.Line(geo, mat);
+    this.scene.add(line);
+    this.items.push({ obj: line, life, max: life, geo, update: null });
+  }
+
+  spark(pos, normal) {
+    for (let i = 0; i < 5; i++) {
+      const v = new THREE.Vector3(rand(-1, 1), rand(0.2, 1.6), rand(-1, 1)).multiplyScalar(2.4);
+      if (normal) v.addScaledVector(normal, 1.6);
+      this.spawnParticle(pos.clone(), v, new THREE.Color(1, 0.72, 0.35), rand(0.02, 0.055), rand(0.15, 0.35));
+    }
+    this.lightBurst(pos, 0xffb060, 2.2, 0.06);
+  }
+
+  goo(pos, dir, n, scale = 1) {
+    const col = new THREE.Color(0.72, 0.05, 0.06);
+    for (let i = 0; i < n; i++) {
+      const v = dir.clone().multiplyScalar(rand(1, 4)).add(new THREE.Vector3(rand(-1, 1), rand(-0.2, 1.4), rand(-1, 1)).multiplyScalar(2.2));
+      this.spawnParticle(pos.clone(), v, col, rand(0.02, 0.06) * scale, rand(0.25, 0.6));
+    }
+    const decal = this.decal(pos, 0.28 * scale, 0x5a0b0c);
+    if (decal) {
+      decal.rotation.z = Math.random() * Math.PI * 2;
+    }
+  }
+
+  dust(pos, n, scale = 1) {
+    const col = new THREE.Color(0.62, 0.55, 0.44);
+    for (let i = 0; i < n; i++) {
+      const v = new THREE.Vector3(rand(-1, 1), rand(0.2, 0.9), rand(-1, 1)).multiplyScalar(0.9 * scale);
+      this.spawnParticle(pos.clone().setY(rand(0.02, 0.16)), v, col, rand(0.04, 0.11) * scale, rand(0.3, 0.7));
+    }
+  }
+
+  muzzleFlash(pos, dir, scale = 1) {
+    const geo = new THREE.SphereGeometry(0.09 * scale, 8, 6);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffd68a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.copy(pos);
+    m.scale.set(1, 1, 1.8);
+    this.scene.add(m);
+    this.items.push({ obj: m, life: 0.05, max: 0.05, geo });
+    for (let i = 0; i < 4; i++) {
+      const v = dir.clone().multiplyScalar(rand(3, 7)).add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)));
+      this.spawnParticle(pos.clone(), v, new THREE.Color(1, 0.78, 0.42), rand(0.02, 0.05), rand(0.05, 0.14));
+    }
+    this.lightBurst(pos, 0xffc070, 3.5, 0.05);
+  }
+
+  explosion(pos, radius) {
+    const n = 26;
+    for (let i = 0; i < n; i++) {
+      const v = new THREE.Vector3(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).normalize().multiplyScalar(rand(3, 13));
+      this.spawnParticle(pos.clone(), v, new THREE.Color(1, rand(0.45, 0.85), 0.2), rand(0.06, 0.2), rand(0.3, 0.8));
+    }
+    this.lightBurst(pos, 0xffa040, 30, 0.4);
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    sphere.position.copy(pos);
+    this.scene.add(sphere);
+    this.items.push({
+      obj: sphere, life: 0.45, max: 0.45, geo: sphere.geometry,
+      update: (o, k) => {
+        o.scale.setScalar(0.4 + k * radius * 0.75);
+        o.material.opacity = 0.7 * (1 - k);
+      },
+    });
+    for (let i = 0; i < 12; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      this.dust(new THREE.Vector3(pos.x + Math.cos(ang) * rand(0.5, 3), 0.1, pos.z + Math.sin(ang) * rand(0.5, 3)), 2, 2.2);
+    }
+  }
+
+  flash(pos) {
+    this.lightBurst(pos, 0xffffff, 40, 0.25);
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 }));
+    s.position.copy(pos);
+    this.scene.add(s);
+    this.items.push({ obj: s, life: 0.2, max: 0.2, geo: s.geometry, update: (o, k) => { o.material.opacity = 1 - k; o.scale.setScalar(1 + k * 6); } });
+  }
+
+  smokeBlob(pos, radius, duration) {
+    const group = new THREE.Group();
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(rand(0.7, 1.5), 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0xb9bfb4, roughness: 1, transparent: true, opacity: 0, depthWrite: false }),
+      );
+      m.position.set(rand(-1, 1) * radius * 0.55, rand(0.4, 2.2), rand(-1, 1) * radius * 0.55);
+      group.add(m);
+    }
+    group.position.copy(pos);
+    this.scene.add(group);
+    this.smokesFx = this.smokesFx || [];
+    this.smokesFx.push({ obj: group, t: 0, dur: duration, radius });
+  }
+
+  fireBlob(pos, radius, duration) {
+    const group = new THREE.Group();
+    for (let i = 0; i < 18; i++) {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(rand(0.35, 0.9), 8, 6),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(1, rand(0.3, 0.6), 0.1), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      const a = Math.random() * Math.PI * 2, r = Math.random() * radius * 0.8;
+      m.position.set(Math.cos(a) * r, rand(0.1, 0.5), Math.sin(a) * r);
+      m.userData.baseY = m.position.y;
+      m.userData.phase = Math.random() * 6.28;
+      group.add(m);
+    }
+    group.position.copy(pos);
+    this.scene.add(group);
+    this.smokesFx = this.smokesFx || [];
+    this.smokesFx.push({ obj: group, t: 0, dur: duration, radius, fire: true });
+    this.lightBurst(pos.clone().setY(1.2), 0xff7a20, 14, duration * 0.6);
+  }
+
+  decal(pos, size, color) {
+    if (!this.game.map) return null;
+    // куда ставить: стена или пол
+    const g = this.game.map.grid;
+    let normal = new THREE.Vector3(0, 1, 0);
+    let p = pos.clone();
+    if (g.openAt(pos.x, pos.z) && pos.y > 0.5) {
+      // ищем стену рядом
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (const [dx, dz] of dirs) {
+        if (!g.openAt(pos.x + dx * 0.3, pos.z + dz * 0.3)) {
+          normal.set(-dx, 0, -dz);
+          p = pos.clone().addScaledVector(normal, 0.06);
+          break;
+        }
+      }
+    }
+    if (normal.y > 0.5) p.y = 0.035;
+    const m = new THREE.Mesh(
+      new THREE.CircleGeometry(size, 10),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+    );
+    m.position.copy(p);
+    m.lookAt(p.clone().add(normal));
+    this.scene.add(m);
+    this.game.decals.push(m);
+    if (this.game.decals.length > 60) {
+      const old = this.game.decals.shift();
+      this.scene.remove(old);
+      old.geometry.dispose();
+    }
+    return m;
+  }
+
+  lightBurst(pos, color, intensity, life) {
+    const l = new THREE.PointLight(color, intensity, 14, 2);
+    l.position.copy(pos);
+    this.scene.add(l);
+    this.items.push({ obj: l, life, max: life, light: true, base: intensity });
+  }
+
+  update(dt) {
+    // частицы
+    for (let i = 0; i < this.pCount; i++) {
+      const d = this.pData[i];
+      if (d.life <= 0) { if (this.pSize[i] !== 0) this.pSize[i] = 0; continue; }
+      d.life -= dt;
+      const k = Math.max(0, d.life / d.max);
+      this.pPos[i * 3] += d.vel.x * dt;
+      this.pPos[i * 3 + 1] += d.vel.y * dt;
+      this.pPos[i * 3 + 2] += d.vel.z * dt;
+      d.vel.y -= 7 * dt;
+      d.vel.multiplyScalar(1 - 1.6 * dt);
+      if (this.pPos[i * 3 + 1] < 0.02) { this.pPos[i * 3 + 1] = 0.02; d.vel.y *= -0.3; d.vel.x *= 0.6; d.vel.z *= 0.6; }
+      this.pSize[i] = (this.pSize[i] || 0.03) * (1 - 0.4 * dt) * (k > 0.06 ? 1 : 0);
+      if (d.life <= 0) this.pSize[i] = 0;
+    }
+    this.points.geometry.attributes.position.needsUpdate = true;
+    this.points.geometry.attributes.aSize.needsUpdate = true;
+    this.points.geometry.attributes.aColor.needsUpdate = true;
+
+    // временные объекты
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      it.life -= dt;
+      const k = 1 - Math.max(0, it.life / it.max);
+      if (it.light) it.obj.intensity = it.base * (1 - k) * (1 - k);
+      else if (it.obj.material) {
+        if (it.obj.material.opacity !== undefined) it.obj.material.opacity = (1 - k) * (it.obj.material.userData?.baseOpacity ?? 0.9);
+      }
+      if (it.update) it.update(it.obj, k);
+      if (it.life <= 0) {
+        this.scene.remove(it.obj);
+        if (it.geo) it.geo.dispose();
+        if (it.obj.material) it.obj.material.dispose?.();
+        this.items.splice(i, 1);
+      }
+    }
+    // дым и огонь
+    if (this.smokesFx) {
+      for (let i = this.smokesFx.length - 1; i >= 0; i--) {
+        const s = this.smokesFx[i];
+        s.t += dt;
+        const fadeIn = Math.min(1, s.t / 0.8);
+        const fadeOut = Math.min(1, (s.dur - s.t) / 1.2);
+        const a = Math.max(0, Math.min(fadeIn, fadeOut));
+        s.obj.children.forEach((c, j) => {
+          if (s.fire) {
+            c.material.opacity = a * 0.8;
+            c.position.y = c.userData.baseY + Math.sin(s.t * 6 + c.userData.phase) * 0.12 + s.t * 0.05;
+          } else {
+            c.material.opacity = a * 0.42;
+            c.position.y += dt * 0.08;
+          }
+        });
+        if (s.fire) s.obj.children.forEach((c, j) => { c.scale.setScalar(1 + Math.sin(s.t * 8 + j) * 0.15); });
+        if (s.t > s.dur) {
+          this.scene.remove(s.obj);
+          s.obj.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+          this.smokesFx.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  render() {}
+  clear() {
+    for (const it of this.items) { this.scene.remove(it.obj); if (it.geo) it.geo.dispose(); }
+    this.items.length = 0;
+    if (this.smokesFx) {
+      for (const s of this.smokesFx) this.scene.remove(s.obj);
+      this.smokesFx.length = 0;
+    }
+    for (const d of this.game.decals) this.scene.remove(d);
+    this.game.decals.length = 0;
+    for (const d of this.pData) d.life = 0;
+    for (let i = 0; i < this.pSize.length; i++) this.pSize[i] = 0;
+  }
+}
+

@@ -1,0 +1,681 @@
+// Боты: покупка, маршруты по карте, бой, закладка/разминирование бомбы.
+// Честная имитация CS-бота: знает карту, но не видит сквозь стены.
+
+import * as THREE from 'three';
+import { WEAPONS, GEAR } from './weapons.js';
+import { ROUND } from './game.js';
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = (a) => a[(Math.random() * a.length) | 0];
+
+function dist2d(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
+
+// Маршруты на каждую карту: ключевые точки для выхода на площадку.
+const ROUTES = {
+  dust2: {
+    t: {
+      A: [
+        { x: 10, z: 24 }, { x: 8, z: 2 }, { x: 12, z: -16 }, { x: 16, z: -26 }, { x: 20, z: -30 },
+      ],
+      B: [
+        { x: -2, z: 30 }, { x: -10, z: 20 }, { x: -30, z: 16 }, { x: -34, z: 4 }, { x: -28, z: -14 }, { x: -28, z: -22 },
+      ],
+      mid: [
+        { x: 0, z: 26 }, { x: 0, z: 8 }, { x: 0, z: -12 }, { x: 6, z: -26 },
+      ],
+      longA: [
+        { x: 30, z: 20 }, { x: 30, z: 2 }, { x: 30, z: -16 }, { x: 26, z: -28 }, { x: 20, z: -30 },
+      ],
+    },
+    ct: {
+      A: [{ x: 8, z: -30 }, { x: 14, z: -28 }, { x: 20, z: -30 }],
+      B: [{ x: -20, z: -26 }, { x: -26, z: -22 }, { x: -30, z: -20 }],
+      mid: [{ x: 2, z: -28 }, { x: 0, z: -16 }, { x: 0, z: -4 }],
+    },
+  },
+  anubis: {
+    t: {
+      A: [
+        { x: 8, z: 26 }, { x: 8, z: 6 }, { x: 10, z: -8 }, { x: 16, z: -14 }, { x: 22, z: -26 },
+      ],
+      B: [
+        { x: -10, z: 28 }, { x: -22, z: 24 }, { x: -26, z: 14 }, { x: -24, z: -2 }, { x: -26, z: -20 },
+      ],
+      mid: [
+        { x: 0, z: 26 }, { x: 0, z: 2 }, { x: 0, z: -24 }, { x: 8, z: -30 },
+      ],
+    },
+    ct: {
+      A: [{ x: 12, z: -34 }, { x: 20, z: -28 }, { x: 24, z: -30 }],
+      B: [{ x: -14, z: -34 }, { x: -22, z: -28 }, { x: -26, z: -24 }],
+      mid: [{ x: 0, z: -32 }, { x: 0, z: -16 }, { x: 0, z: -6 }],
+    },
+  },
+};
+
+// Простые зоны «где стоять на площадке»
+const HOLD = {
+  dust2: {
+    A: [{ x: 18, z: -32 }, { x: 22, z: -27 }, { x: 11, z: -28 }, { x: 26, z: -33 }],
+    B: [{ x: -30, z: -24 }, { x: -24, z: -28 }, { x: -35, z: -18 }, { x: -20, z: -16 }],
+  },
+  anubis: {
+    A: [{ x: 22, z: -30 }, { x: 26, z: -24 }, { x: 30, z: -33 }, { x: 16, z: -36 }],
+    B: [{ x: -24, z: -26 }, { x: -28, z: -20 }, { x: -33, z: -28 }, { x: -18, z: -30 }],
+  },
+};
+
+const BUY_RIFLES_T = ['ak47', 'sg553', 'galil'];
+const BUY_RIFLES_CT = ['m4a4', 'famas'];
+const BUY_SMG = ['mac10', 'mp9', 'ump', 'bizon'];
+
+export class BotAI {
+  constructor(game, pawn) {
+    this.game = game;
+    this.p = pawn;
+    this.diff = this._teamDiff(game.difficulty, pawn.team);
+    this.reset();
+  }
+
+  // Небольшой перекос в пользу атакующих: иначе CT с хорошими позициями
+  // выигрывают почти все раунды, и террористы никогда не доходят до планта.
+  _teamDiff(base, team) {
+    const d = Object.assign({}, base);
+    if (team === 't') {
+      d.aim = Math.min(0.97, base.aim + 0.10);
+      d.react = base.react * 0.72;
+    } else {
+      d.aim = Math.max(0.2, base.aim - 0.06);
+      d.react = base.react * 1.25;
+    }
+    return d;
+  }
+
+  reset() {
+    this.mode = 'idle';
+    this.path = [];
+    this.pathT = 0;
+    this.target = null;          // враг
+    this.aimErr = new THREE.Vector3(rand(-0.05, 0.05), rand(-0.04, 0.04), rand(-0.05, 0.05));
+    this.reactionT = 0;
+    this.seenT = 0;
+    this.lastSeenPos = null;
+    this.thinkT = 0;
+    this.holdT = 0;
+    this.strafe = Math.random() < 0.5 ? 1 : -1;
+    this.strafeT = 0;
+    this.jiggle = 0;
+    this.plan = null;
+    this.tasks = [];
+    this.plantT = 0;
+    this.defuseT = 0;
+    this.buyDone = false;
+    this.aimTargetPos = new THREE.Vector3();
+    this.skillJitter = rand(-0.06, 0.06);
+  }
+
+  onRoundStart() {
+    this.reset();
+    this.buyDone = false;
+    // план на раунд: своей команде — куда идти
+    const m = this.game.match;
+    const def = this.game.mapDef;
+    const siteA = Math.random() < 0.5;
+    this.plan = {
+      site: siteA ? 'A' : 'B',
+      route: null,
+      hold: null,
+    };
+    const routes = ROUTES[def.id] || ROUTES.dust2;
+    if (this.p.team === 't') {
+      const keys = Object.keys(routes.t).filter((k) => k === 'A' || k === 'B' || k === 'mid');
+      // команда идёт на одну точку (общий план)
+      const g = this.game;
+      // план пересобирается каждый раунд (иначе вся команда всегда идёт на одну точку)
+      if (!g.botSitePlan || g.botSitePlan.round !== m.round) {
+        g.botSitePlan = { site: siteA ? 'A' : 'B', round: m.round, style: pick(['rush', 'split', 'slow']) };
+      }
+      this.plan.site = g.botSitePlan.site;
+      const kind = Math.random() < 0.25 && routes.t.longA ? 'longA' : this.plan.site;
+      this.plan.route = routes.t[kind] || routes.t[this.plan.site];
+      this.plan.hold = pick((HOLD[def.id] || HOLD.dust2)[this.plan.site] || [{ x: 0, z: 0 }]);
+    } else {
+      // CT: раскидываемся по точкам
+      const ctRoutes = routes.ct;
+      const s = this.p.name.length % 2 === 0 ? 'A' : 'B';
+      this.plan.site = s;
+      this.plan.route = ctRoutes[s];
+      this.plan.hold = pick((HOLD[def.id] || HOLD.dust2)[s] || [{ x: 0, z: 0 }]);
+      const midGuard = Math.random() < 0.3;
+      if (midGuard) { this.plan.route = ctRoutes.mid; this.plan.hold = { x: rand(-4, 4), z: -20 }; }
+    }
+    if (!this.game._botSitePerRound || this.game._botSitePerRound !== m.round) {
+      this.game._botSitePerRound = m.round;
+    }
+  }
+
+  // ------------------------------------------------------------- думаем
+  think(dt) {
+    const g = this.game;
+    const p = this.p;
+    const m = g.match;
+    if (!p.alive) {
+      // мёртвые боты не думают
+      return;
+    }
+    this.thinkT -= dt;
+    this.reactionT = Math.max(0, this.reactionT - dt);
+
+    // покупаем в начале раунда
+    if (m.phase === 'buy' && !this.buyDone) {
+      this.buy();
+      this.buyDone = true;
+    }
+
+    // уклонение от огня/молотова
+    this._avoidHazards(dt);
+
+    // цель
+    this._acquireTarget(dt);
+
+    // бомба важнее боя: носитель идёт ставить, CT — разминировать, T — подобрать
+    const optPriority = this._bombPriority();
+    if (optPriority) {
+      // но если враг в упор — сначала отбиваемся
+      const closeEnemy = this.target && dist2d(this.p.pos, this.target.pos) < 7;
+      if (!closeEnemy) {
+        this._objective(dt);
+        this._applyInput(dt);
+        return;
+      }
+    }
+
+    if (this.target && this.target.alive) {
+      this._fight(dt);
+    } else if (m.phase === 'buy') {
+      this._idleInSpawn(dt);
+    } else {
+      this._objective(dt);
+    }
+
+    this._applyInput(dt);
+  }
+
+  _bombPriority() {
+    const b = this.game.bomb;
+    const p = this.p;
+    if (p.team === 't' && p.f.hasBomb) return true;
+    if (p.team === 'ct' && b.state === 'planted') return true;
+    if (p.team === 't' && b.state === 'dropped') {
+      let nearest = null, nd = 1e9;
+      for (const o of this.game.pawns) {
+        if (o.team !== 't' || !o.alive) continue;
+        const d = dist2d(o.pos, b.pos);
+        if (d < nd) { nd = d; nearest = o; }
+      }
+      return nearest === p;
+    }
+    return false;
+  }
+
+  buy() {
+    const p = this.p;
+    const g = this.game;
+    const w = p.weapon;
+    let budget = p.money;
+    const team = p.team;
+    const T = team === 't';
+    const hasPrimary = !!p.primary;
+
+    // приоритет: броня, потом винтовка, потом гранаты
+    const rifle = T ? pick(BUY_RIFLES_T) : pick(BUY_RIFLES_CT);
+    const rifleW = WEAPONS[rifle];
+
+    if (budget >= 1000 && !p.f.helmet && (hasPrimary || budget > 3400)) {
+      p.money -= 1000; p.armor = 100; p.helmet = true; budget -= 1000;
+    } else if (budget >= 650 && p.armor <= 0 && Math.random() < 0.7) {
+      p.money -= 650; p.armor = 60; budget -= 650;
+    }
+
+    if (!hasPrimary) {
+      if (budget >= rifleW.price + 300) {
+        p.money -= rifleW.price; p.giveWeapon(rifle); budget -= rifleW.price;
+      } else if (budget >= 1050) {
+        const smg = pick(BUY_SMG);
+        if (WEAPONS[smg].team === 'both' || WEAPONS[smg].team === team) {
+          p.money -= WEAPONS[smg].price;
+          p.giveWeapon(smg);
+          budget -= WEAPONS[smg].price;
+        }
+      } else if (budget >= 700) {
+        p.money -= 700; p.giveWeapon('deagle'); budget -= 700;
+      }
+    } else if (budget >= 800 && Math.random() < 0.5) {
+      // снайперка иногда
+      if (budget >= 4750 && Math.random() < 0.3) {
+        p.money -= 4750; p.giveWeapon('awp'); budget -= 4750;
+      }
+    }
+
+    // гранаты
+    if (budget >= 500 && Math.random() < 0.7) { p.money -= 300; p.giveWeapon('he'); budget -= 300; }
+    if (budget >= 450 && Math.random() < 0.5) { p.money -= 200; p.giveWeapon('flash'); budget -= 200; }
+    if (budget >= 400 && Math.random() < 0.25) { p.money -= 300; p.giveWeapon('smoke'); budget -= 300; }
+    if (budget >= 350 && Math.random() < 0.15) { p.money -= 400; p.giveWeapon('molotov'); budget -= 400; }
+
+    // сапёр для CT
+    if (!T && budget >= 400 && Math.random() < 0.5) {
+      p.money -= 400; p.defuser = true; p.f.hasDefuser = true;
+    }
+    p.money = clamp(p.money, 0, 16000);
+    p.weaponKey = p.primary || p.secondary;
+    p.syncWeaponModel();
+  }
+
+  _idleInSpawn(dt) {
+    const p = this.p;
+    const sp = this.game.map.spawn[p.team];
+    const to = new THREE.Vector3(sp.x, 0, sp.z).sub(p.pos);
+    const d = to.length();
+    if (d > 3) {
+      this._setMove(to.x, to.z);
+    } else {
+      p.input.forward = 0;
+      p.input.right = 0;
+      // смотрим в сторону выхода
+      const yaw = p.team === 't' ? Math.PI : 0;
+      this._faceToward(p.pos.x + Math.sin(yaw) * 5, p.pos.z + Math.cos(yaw) * 5, dt, 0.6);
+    }
+  }
+
+  _objective(dt) {
+    const g = this.game;
+    const p = this.p;
+    const b = g.bomb;
+    const m = g.match;
+    if (!this.plan) this.onRoundStart();
+
+    // террорист с бомбой
+    if (p.team === 't' && p.f.hasBomb) {      const site = g._siteAt(p.pos);
+      if (site) {
+        // ставим
+        p.input.forward = 0; p.input.right = 0;
+        p.input.crouch = true;
+        p.plantProgress += dt / ROUND.plant;
+        if (p.plantProgress >= 1) {
+          g.plantBomb(p, site);
+          p.plantProgress = 0;
+        }
+        return;
+      }
+      // идём на точку плана
+      const target = this.plan.hold;
+      this._followPathTo(target, dt);
+      return;
+    }
+
+    // CT — идём разминировать
+    if (p.team === 'ct' && b.state === 'planted' && b.pos) {
+      if (dist2d(p.pos, b.pos) < 1.6) {
+        p.input.forward = 0; p.input.right = 0;
+        p.input.crouch = true;
+        const rate = p.defuser ? 1 / ROUND.defuseKit : 1 / ROUND.defuse;
+        p.defuseProgress += dt * rate;
+        p.input.use = true;
+        if (p.defuseProgress >= 1) {
+          g.endRound('ct', 'defuse');
+        }
+        return;
+      }
+      this._followPathTo({ x: b.pos.x, z: b.pos.z }, dt);
+      return;
+    }
+
+    // террористы: если бомба валяется — идём за ней
+    if (p.team === 't' && b.state === 'dropped') {
+      // ближайший террорист поднимает
+      let nearest = null, nd = 1e9;
+      for (const o of g.pawns) {
+        if (o.team !== 't' || !o.alive) continue;
+        const d = dist2d(o.pos, b.pos);
+        if (d < nd) { nd = d; nearest = o; }
+      }
+      if (nearest === p) this._followPathTo({ x: b.pos.x, z: b.pos.z }, dt, 0.8);
+      else this._followPathTo(this.plan.hold, dt, 1.8);
+      return;
+    }
+
+    // террористы: если бомба поставлена — охраняем
+    if (p.team === 't' && b.state === 'planted') {
+      const spot = this.plan.hold || { x: 0, z: 0 };
+      this._followPathTo(spot, dt);
+      this._scanAround(dt);
+      return;
+    }
+
+    // T держат план
+    if (p.team === 't') {
+      const stage = this._routeStage();
+      if (stage) this._followPathTo(stage, dt);
+      else {
+        this._followPathTo(this.plan.hold, dt, 1.6);
+        this._scanAround(dt);
+      }
+      return;
+    }
+
+    // CT: рассредоточиться по своим точкам, иногда смотреть в проход
+    this._followPathTo(this.plan.hold, dt, 2.0);
+    this._scanAround(dt);
+  }
+
+  _routeStage() {
+    // продвигаемся по маршруту, если до следующей точки близко
+    if (!this.plan || !this.plan.route) return null;
+    const route = this.plan.route;
+    this.routeIdx = this.routeIdx || 0;
+    while (this.routeIdx < route.length) {
+      const pt = route[this.routeIdx];
+      if (dist2d(this.p.pos, pt) < 2.2) this.routeIdx++;
+      else return pt;
+    }
+    return null;
+  }
+
+  _followPathTo(target, dt, stopDist = 0.9) {
+    if (!target) return;
+    const p = this.p;
+    const d = dist2d(p.pos, target);
+    if (d < stopDist) {
+      p.input.forward = 0; p.input.right = 0;
+      p.input.crouch = false;
+      this._holdPosition(dt);
+      return;
+    }
+    // если бомба/цель далеко — идём по навигации
+    const nd = this.game.map.grid.navDir(p.pos.x, p.pos.z, target.x, target.z, 'goal' + Math.round(target.x) + ':' + Math.round(target.z));
+    let wx, wz;
+    if (nd) { wx = nd.x; wz = nd.z; }
+    else {
+      wx = target.x - p.pos.x; wz = target.z - p.pos.z;
+      const l = Math.hypot(wx, wz) || 1; wx /= l; wz /= l;
+    }
+    // тайный объезд при застревании
+    this.stuckCheck = (this.stuckCheck || 0) + dt;
+    if (this.stuckCheck > 1.4) {
+      this.stuckCheck = 0;
+      const moved = this._lastPos ? dist2d(this._lastPos, p.pos) : 9;
+      this._lastPos = p.pos.clone();
+      if (moved < 0.25) { this.stuckN = (this.stuckN || 0) + 1; }
+      else this.stuckN = 0;
+      if (this.stuckN > 1) {
+        this._stuckStrafe = rand(0.5, 1.0);
+        this._stuckDir = Math.random() < 0.5 ? 1 : -1;
+        this.stuckN = 0;
+      }
+    }
+    let strafe = 0;
+    if (this._stuckStrafe > 0) { this._stuckStrafe -= dt; strafe = this._stuckDir; }
+
+    // преобразуем в локальные оси
+    const yaw = p.input.yaw;
+    const fwd = { x: -Math.sin(yaw), z: -Math.cos(yaw) };
+    const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+    // поворачиваемся в сторону движения
+    this._faceDir(wx, wz, dt, 0.9);
+    p.input.forward = clamp(wx * fwd.x + wz * fwd.z, -1, 1);
+    p.input.right = clamp(wx * right.x + wz * right.z, -1, 1) + strafe;
+    p.input.walk = false;
+  }
+
+  _holdPosition(dt) {
+    const p = this.p;
+    this.holdT += dt;
+    // лёгкое ёрзание
+    if (this.holdT > 2.2) {
+      this.holdT = 0;
+      this.strafe = Math.random() < 0.5 ? 1 : -1;
+    }
+    p.input.forward = 0;
+    p.input.right = Math.sin(this.holdT * 1.4) * 0.25;
+    p.input.crouch = false;
+  }
+
+  _scanAround(dt) {
+    const p = this.p;
+    // смотрим на вероятные проходы
+    const def = this.game.mapDef;
+    const b = this.game.bomb;
+    if (b.state === 'planted') {
+      this._faceDir(b.pos.x - p.pos.x, b.pos.z - p.pos.z, dt, 0.7);
+      return;
+    }
+    const ang = this._scanPhase = (this._scanPhase || Math.random() * 6.28) + dt * 0.7;
+    const lookX = p.pos.x + Math.cos(ang) * 10;
+    const lookZ = p.pos.z + Math.sin(ang) * 10;
+    this._faceToward(lookX, lookZ, dt, 0.55);
+  }
+
+  // ------------------------------------------------------------- бой
+  _acquireTarget(dt) {
+    const g = this.game;
+    const p = this.p;
+    const eye = p.eye;
+    let best = null, bestScore = Infinity;
+    for (const o of g.pawns) {
+      if (!o.alive || o.team === p.team) continue;
+      const d = dist2d(p.pos, o.pos);
+      if (d > 68) continue;
+      const targetPos = o.eye;
+      // видимость
+      if (!g.map.grid.lineOfSight(eye.x, eye.z, targetPos.x, targetPos.z)) continue;
+      // проверка на дым
+      if (this._smokeBetween(eye, targetPos)) continue;
+      // угол зрения: боты замечают в конусе, но при выстреле — шире
+      const dirTo = targetPos.clone().sub(eye).normalize();
+      const look = p.aimDir();
+      const dot = dirTo.dot(look);
+      const noticed = dot > this.diff.fov * 0.25 || d < 6 || (g.state && g.state.noise);
+      if (!noticed) continue;
+      let score = d;
+      if (o === this.target) score -= 8;      // приоритет текущей цели
+      if (o.f.hp < 40) score -= 5;
+      if (score < bestScore) { bestScore = score; best = o; }
+    }
+    if (best) {
+      if (best !== this.target) {
+        this.target = best;
+        this.reactionT = this.diff.react * rand(0.6, 1.5);
+        this.seenT = 0;
+      }
+      this.lastSeenPos = best.pos.clone();
+      this.seenT += dt;
+    } else {
+      if (this.target) this.seenT = 0;
+      this.seenT += dt;
+      if (this.seenT > 1.6) this.target = null;
+    }
+  }
+
+  _smokeBetween(a, b) {
+    const g = this.game;
+    for (const s of (this.game.effects.smokesFx || [])) {
+      if (s.fire) continue;
+      const sm = s.obj.position;
+      // лежит ли точка дыма близко к линии
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const t = clamp(((sm.x - a.x) * dx + (sm.z - a.z) * dz) / (len * len), 0, 1);
+      const px = a.x + dx * t, pz = a.z + dz * t;
+      if (Math.hypot(sm.x - px, sm.z - pz) < (s.radius || 4) * 0.7 && s.t > 1) return true;
+    }
+    return false;
+  }
+
+  _fight(dt) {
+    const g = this.game;
+    const p = this.p;
+    const t = this.target;
+    const d = dist2d(p.pos, t.pos);
+    const eye = p.eye;
+    const aimAt = t.eye.clone();
+    // предсказание
+    aimAt.addScaledVector(t.f.vel, 0.1);
+
+    // выбор оружия по дистанции
+    this._pickWeapon(d, dt);
+
+    // прицеливание
+    const skill = this.diff.aim;
+    this.jiggle += dt * 2.4;
+    const errScale = (1 - skill) * (0.02 + d * 0.0016) + Math.abs(this.skillJitter) * 0.006;
+    const errX = Math.sin(this.jiggle * 1.7) * errScale;
+    const errY = Math.cos(this.jiggle * 2.3) * errScale * 0.7;
+    aimAt.x += errX * d;
+    aimAt.z += errX * d * 0.6;
+    aimAt.y += errY * d;
+
+    const dir = aimAt.clone().sub(eye);
+    const len = dir.length();
+    const targetYaw = Math.atan2(-dir.x, -dir.z);
+    const targetPitch = Math.asin(clamp(dir.y / len, -1, 1));
+    // доворот с ограниченной скоростью (реализм)
+    const turnSpeed = 4.2 + skill * 5.5;
+    p.input.yaw = this._turnToward(p.input.yaw, targetYaw, dt * turnSpeed);
+    p.input.pitch = this._turnToward(p.input.pitch, targetPitch, dt * turnSpeed * 0.8);
+
+    // движение в бою: стрейф и подергивания
+    this.strafeT -= dt;
+    if (this.strafeT <= 0) {
+      this.strafeT = rand(0.4, 1.2);
+      this.strafe *= Math.random() < 0.35 ? -1 : 1;
+    }
+    // В бою НЕ идём вперёд на стрельбе — иначе разброс убивает всю точность
+    // (стоящие CT перестреливают наступающих T). Подходим только если далеко.
+    const forward = d > 34 ? 0.7 : 0;
+    const wantStrafe = d > 9 && d < 30 && Math.random() < 0.5 ? this.strafe : 0;
+    p.input.forward = forward;
+    p.input.right = wantStrafe;
+    p.input.walk = false;
+    // присед для точности на дистанции
+    p.input.crouch = d > 12 && Math.random() < 0.02 ? !p.input.crouch : p.input.crouch;
+
+    // стрельба
+    const aimDot = dir.normalize().dot(p.aimDir());
+    const aligned = aimDot > 0.96 - (1 - skill) * 0.1 - (d > 20 ? 0.02 : 0);
+    const canShoot = this.reactionT <= 0 && aligned;
+    const w = p.weapon;
+    if (w.slot === 'grenade') { p.input.fire = false; return; }
+    // пауза между очередями у ботов
+    this.burstT = (this.burstT || 0) - dt;
+    if (canShoot && this.burstT <= 0) {
+      p.input.fire = true;
+      this.burstStart = this.burstStart || g.time;
+      const burstLen = w.auto ? rand(0.25, 0.55) : 0.12;
+      if (g.time - this.burstStart > burstLen) {
+        this.burstT = w.auto ? rand(0.12, 0.35) : rand(0.18, 0.5);
+        this.burstStart = 0;
+        p.input.fire = false;
+      }
+    } else {
+      p.input.fire = false;
+    }
+    // граната, если враг за укрытием
+    if (!canShoot && d < 22 && Math.random() < 0.004 && p.grenades.he) {
+      g.throwGrenade(p, 'he');
+    }
+    // при низком HP — отступаем/перезаряжаемся
+    if (p.f.hp < 25 && d > 6 && Math.random() < 0.01) {
+      p.input.forward = -1;
+      p.input.right = this.strafe;
+    }
+  }
+
+  _turnToward(cur, target, maxStep) {
+    let diff = target - cur;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    if (Math.abs(diff) < maxStep) return target;
+    return cur + Math.sign(diff) * maxStep;
+  }
+
+  _faceDir(dx, dz, dt, speed = 1) {
+    const targetYaw = Math.atan2(-dx, -dz);
+    this.p.input.yaw = this._turnToward(this.p.input.yaw, targetYaw, dt * 3.2 * speed);
+    this.p.input.pitch = this._turnToward(this.p.input.pitch, 0, dt * 2.4);
+  }
+
+  _faceToward(x, z, dt, speed = 1) {
+    this._faceDir(x - this.p.pos.x, z - this.p.pos.z, dt, speed);
+  }
+
+  _pickWeapon(dist, dt) {
+    const p = this.p;
+    if (p.reloading > 0 || p.switchCd > 0) return;
+    let want = p.primary || p.secondary;
+    // если основное пусто и нет патронов — пистолет
+    if (p.primary) {
+      const w = WEAPONS[p.primary];
+      const ammo = p.f.ammo[p.primary] || 0;
+      const res = p.f.ammo[p.primary + ':reserve'] || 0;
+      if (ammo <= 0 && res <= 0) want = p.secondary;
+      else if (dist < 4 && p.secondary) want = p.secondary;
+    }
+    if (want && want !== p.weaponKey) {
+      p.weaponKey = want;
+      p.switchCd = 0.35;
+      p.reloading = 0;
+      p.syncWeaponModel();
+    }
+  }
+
+  _avoidHazards(dt) {
+    const g = this.game;
+    const p = this.p;
+    // огонь под ногами
+    for (const f of g.smokes) {
+      if (f.type !== 'fire') continue;
+      if (dist2d(p.pos, f.pos) < f.r * 0.8) {
+        const away = new THREE.Vector3(p.pos.x - f.pos.x, 0, p.pos.z - f.pos.z).normalize();
+        if (away.lengthSq() < 0.01) away.set(1, 0, 0);
+        const yaw = p.input.yaw;
+        const fwd = { x: -Math.sin(yaw), z: -Math.cos(yaw) };
+        const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+        p.input.forward = clamp(away.x * fwd.x + away.z * fwd.z, -1, 1);
+        p.input.right = clamp(away.x * right.x + away.z * right.z, -1, 1);
+        p.input.jump = Math.random() < 0.05;
+        return;
+      }
+    }
+  }
+
+  _setMove(tx, tz) {
+    const p = this.p;
+    const dx = tx - p.pos.x, dz = tz - p.pos.z;
+    this._faceDir(dx, dz, 1 / 30);
+    const yaw = p.input.yaw;
+    const fwd = { x: -Math.sin(yaw), z: -Math.cos(yaw) };
+    const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+    const l = Math.hypot(dx, dz) || 1;
+    const nx = dx / l, nz = dz / l;
+    p.input.forward = clamp(nx * fwd.x + nz * fwd.z, -0.9, 1);
+    p.input.right = clamp(nx * right.x + nz * right.z, -0.9, 0.9);
+  }
+
+  onDamaged(attacker) {
+    if (!this.target && attacker && attacker.alive) {
+      this.target = attacker;
+      this.reactionT = this.diff.react * 0.6;
+      this.lastSeenPos = attacker.pos.clone();
+    }
+  }
+
+  _applyInput(dt) {
+    const p = this.p;
+    p.input.jump = p.input.jump && Math.random() < 0.3;
+    if (p.input.jump && !p.f.onGround) p.input.jump = false;
+  }
+}
+
+export default BotAI;

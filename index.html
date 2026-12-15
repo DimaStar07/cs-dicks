@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ЧЛЕН-СТРАЙК 1.6</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/build/three.module.js",
+    "three/addons/": "./vendor/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="viewport"></div>
+
+  <!-- ===================== ТИТУЛЬНЫЙ ЭКРАН ===================== -->
+  <div id="title" class="screen show">
+    <div class="title-inner">
+      <div class="logo">
+        <div class="logo-main">ЧЛЕН<span>-</span>СТРАЙК</div>
+        <div class="logo-sub">COUNTER-DICK 1.6 · ОБОРОНА ОБЪЕКТА</div>
+      </div>
+
+      <div class="title-grid">
+        <div class="panel">
+          <div class="panel-title">КАРТА</div>
+          <div class="map-pick">
+            <button class="map-card sel" data-map="dust2">
+              <div class="map-thumb dust2"></div>
+              <div class="map-name">DUST II</div>
+              <div class="map-desc">песок · длинная · мид · B</div>
+            </button>
+            <button class="map-card" data-map="anubis">
+              <div class="map-thumb anubis"></div>
+              <div class="map-name">ANUBIS</div>
+              <div class="map-desc">канал · храм · вода</div>
+            </button>
+          </div>
+
+          <div class="panel-title" style="margin-top:16px">СТОРОНА</div>
+          <div class="side-pick">
+            <button class="side-card sel" data-team="t">
+              <span class="side-dot t"></span>
+              <span><b>ТЕРРОРИСТЫ</b><small>жёлтые члены · заложить бомбу</small></span>
+            </button>
+            <button class="side-card" data-team="ct">
+              <span class="side-dot ct"></span>
+              <span><b>СПЕЦНАЗ</b><small>синие члены · не дать заложить</small></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">СЛОЖНОСТЬ БОТОВ</div>
+          <div class="diff-row">
+            <button class="diff" data-diff="easy">ЛЕГКО</button>
+            <button class="diff sel" data-diff="normal">НОРМА</button>
+            <button class="diff" data-diff="hard">СЛОЖНО</button>
+            <button class="diff" data-diff="insane">ЧЛЕН-БОГ</button>
+          </div>
+
+          <div class="panel-title" style="margin-top:16px">ЧИСЛО ИГРОКОВ</div>
+          <div class="diff-row">
+            <button class="size" data-size="3">3 × 3</button>
+            <button class="size sel" data-size="5">5 × 5</button>
+          </div>
+
+          <div class="panel-title" style="margin-top:16px">НАСТРОЙКИ</div>
+          <label class="slider-row">Чувствительность
+            <input type="range" id="opt-sens" min="0.2" max="3" step="0.05" value="1">
+            <output id="opt-sens-v">1.00</output>
+          </label>
+          <label class="slider-row">Обзор (FOV)
+            <input type="range" id="opt-fov" min="60" max="100" step="1" value="74">
+            <output id="opt-fov-v">74</output>
+          </label>
+          <label class="slider-row">Звук
+            <input type="range" id="opt-vol" min="0" max="1" step="0.05" value="0.6">
+            <output id="opt-vol-v">60</output>
+          </label>
+          <label class="check-row"><input type="checkbox" id="opt-fps" checked> показывать FPS</label>
+          <label class="check-row"><input type="checkbox" id="opt-low"> низкая графика (слабый ПК)</label>
+
+          <button id="btn-play" class="btn-play">В БОЙ</button>
+          <div class="hint">WASD — ход · ЛКМ — огонь · R — перезарядка · E — плант/разминирование<br>
+            B — магазин · 1-5 — слоты · G — граната · Tab — счёт · Esc — пауза</div>
+        </div>
+      </div>
+
+      <div class="title-foot">
+        <span>ВСЁ ПРОЦЕДУРНОЕ · БЕЗ ВНЕШНИХ МОДЕЛЕЙ И ЗВУКОВ</span>
+        <span class="net-badge" id="net-badge">ЛОКАЛЬНАЯ ИГРА · БОТЫ</span>
+        <button id="btn-online" class="btn-online">ОНЛАЙН-ЛОББИ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== ОНЛАЙН-ЛОББИ ===================== -->
+  <div id="lobby" class="screen">
+    <div class="lobby-inner">
+      <div class="lobby-head">
+        <h2>ОНЛАЙН-ЛОББИ</h2>
+        <button class="close-btn" id="lobby-close">×</button>
+      </div>
+      <p class="lobby-note">
+        Играй с друзьями по одной ссылке. Хост создаёт лобби — остальные вводят код.
+        Свободные места занимают боты. Если хост — ты, сервер крутится в браузере.
+      </p>
+      <div class="lobby-grid">
+        <div class="lobby-box">
+          <div class="panel-title">СОЗДАТЬ</div>
+          <button id="btn-host" class="btn-play sm">СОЗДАТЬ ЛОББИ</button>
+          <div id="host-code" class="host-code"></div>
+        </div>
+        <div class="lobby-box">
+          <div class="panel-title">ПОДКЛЮЧИТЬСЯ</div>
+          <input id="join-code" class="code-input" placeholder="КОД ИЛИ ССЫЛКА" autocomplete="off">
+          <button id="btn-join" class="btn-play sm">ВОЙТИ</button>
+        </div>
+      </div>
+      <div id="lobby-status" class="lobby-status"></div>
+      <div id="lobby-players" class="lobby-players"></div>
+    </div>
+  </div>
+
+  <!-- ===================== МАГАЗИН ===================== -->
+  <div id="buy" class="overlay">
+    <div class="buy-wrap">
+      <div class="buy-head">
+        <div class="buy-money">$<span id="buy-money">800</span></div>
+        <div class="buy-title">ЗАКУПКА <small id="buy-timer">6</small></div>
+        <button id="buy-close" class="close-btn">×</button>
+      </div>
+      <div class="buy-cols" id="buy-cols"></div>
+      <div class="buy-foot">
+        <span>1-9 — купить · B — закрыть</span>
+        <span id="buy-loadout"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== HUD ===================== -->
+  <div id="hud" class="hud">
+    <div class="hud-top">
+      <div class="team-score t"><span class="ts-label">T</span><span id="score-t">0</span></div>
+      <div class="round-timer">
+        <div id="timer">1:55</div>
+        <div class="round-label">РАУНД <span id="round-num">1</span></div>
+      </div>
+      <div class="team-score ct"><span id="score-ct">0</span><span class="ts-label">CT</span></div>
+    </div>
+
+    <div class="alive-strip">
+      <div class="alive-row t" id="alive-t"></div>
+      <div class="bomb-status" id="bomb-status"></div>
+      <div class="alive-row ct" id="alive-ct"></div>
+    </div>
+
+    <div id="plant-bar" class="progress-bar hidden"><div class="pb-fill" id="plant-fill"></div><span>ЗАКЛАДКА</span></div>
+    <div id="defuse-bar" class="progress-bar ct hidden"><div class="pb-fill" id="defuse-fill"></div><span>РАЗМИНИРОВАНИЕ</span></div>
+
+    <div id="crosshair" class="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+    <div id="hitmark" class="hitmark"></div>
+
+    <div class="hud-bottom">
+      <div class="hp-block">
+        <div class="hp-row"><span class="hp-icon">♥</span><span id="hp-num">100</span></div>
+        <div class="armor-row"><span class="armor-icon">⛊</span><span id="armor-num">0</span></div>
+      </div>
+      <div class="ammo-block">
+        <div class="weapon-name" id="weapon-name">НОЖ</div>
+        <div class="ammo-row"><span id="ammo-num">—</span><span class="ammo-reserve" id="reserve-num"></span></div>
+        <div class="slots" id="slots"></div>
+      </div>
+      <div class="money-block">$<span id="money-num">800</span></div>
+    </div>
+
+    <div class="killfeed" id="killfeed"></div>
+    <div class="center-msg" id="center-msg"></div>
+    <div class="spectate-msg" id="spectate-msg"></div>
+    <div class="fps" id="fps">60</div>
+    <div class="hint-bomb" id="hint-bomb"></div>
+  </div>
+
+  <!-- ===================== ТАБЛИЦА ===================== -->
+  <div id="scoreboard" class="overlay">
+    <div class="sb-wrap">
+      <div class="sb-head">
+        <span class="sb-team t">ТЕРРОРИСТЫ · <b id="sb-t">0</b></span>
+        <span class="sb-map" id="sb-map">DUST II</span>
+        <span class="sb-team ct"><b id="sb-ct">0</b> · СПЕЦНАЗ</span>
+      </div>
+      <div class="sb-cols-head"><span>ИГРОК</span><span>У</span><span>С</span><span>$</span></div>
+      <div id="sb-t-list" class="sb-list t"></div>
+      <div id="sb-ct-list" class="sb-list ct"></div>
+    </div>
+  </div>
+
+  <!-- ===================== ПАУЗА ===================== -->
+  <div id="pause" class="screen">
+    <div class="pause-inner">
+      <h2>ПАУЗА</h2>
+      <div class="pause-btns">
+        <button id="btn-resume" class="btn-play sm">ПРОДОЛЖИТЬ</button>
+        <button id="btn-restart" class="btn-ghost">ЗАНОВО</button>
+        <button id="btn-menu" class="btn-ghost">В МЕНЮ</button>
+      </div>
+      <div class="pause-opts">
+        <label class="slider-row">Чувствительность
+          <input type="range" id="p-sens" min="0.2" max="3" step="0.05" value="1">
+        </label>
+        <label class="slider-row">Звук
+          <input type="range" id="p-vol" min="0" max="1" step="0.05" value="0.6">
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== КОНЕЦ МАТЧА ===================== -->
+  <div id="end" class="screen">
+    <div class="end-inner">
+      <div id="end-title" class="end-title">ПОБЕДА</div>
+      <div id="end-score" class="end-score">13 : 7</div>
+      <div id="end-detail" class="end-detail"></div>
+      <div class="end-btns">
+        <button id="btn-again" class="btn-play sm">ЕЩЁ РАЗ</button>
+        <button id="btn-end-menu" class="btn-ghost">В МЕНЮ</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="lock-hint" class="lock-hint hidden">КЛИКНИ, ЧТОБЫ ЗАХВАТИТЬ МЫШЬ</div>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
