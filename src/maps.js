@@ -445,12 +445,16 @@ export function buildMap(scene, renderer, def) {
   root.add(sky);
 
   const envScene = new THREE.Scene();
-  envScene.add(new THREE.Mesh(new THREE.BoxGeometry(100, 60, 100), new THREE.MeshBasicMaterial({ color: def.sky.mid, side: THREE.BackSide })));
+  const envBox = new THREE.Mesh(new THREE.BoxGeometry(100, 60, 100), new THREE.MeshBasicMaterial({ color: def.sky.mid, side: THREE.BackSide }));
+  envScene.add(envBox);
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   const envRT = pmrem.fromScene(envScene, 0.04);
   scene.environment = envRT.texture;
   pmrem.dispose();
+  // env-сцена одноразовая — сразу освобождаем её геометрию и материал
+  envBox.geometry.dispose();
+  envBox.material.dispose();
 
   // ----- материалы -----
   const groundMat = concreteMaterial({ seed: 91, repeat: [1, 1], base: def.ground, wet: false, normalStrength: 1.4 });
@@ -672,6 +676,7 @@ export function buildMap(scene, renderer, def) {
   };
 
   return { grid, root, colliders, spawn, def, sun, sky, dust, props, ownMaterials,
+    envTarget: envRT, envTexture: envRT.texture,
     spawnPoints: { t: spawn.t, ct: spawn.ct } };
 }
 

@@ -418,6 +418,13 @@ export class Game {
         }
         mat.dispose();
       }
+      // env-карта (PMREM RenderTarget) и shadow map источника света тоже принадлежат карте
+      if (this.map && this.map.envTarget && this.map.envTarget.dispose) this.map.envTarget.dispose();
+      else if (this.map && this.map.envTexture) this.map.envTexture.dispose();
+      if (this.map && this.map.sun && this.map.sun.shadow && this.map.sun.shadow.map) {
+        this.map.sun.shadow.map.dispose();
+        this.map.sun.shadow.map = null;
+      }
       this.mapRoot = null;
     }
     this.clearEntities();
@@ -428,12 +435,29 @@ export class Game {
     this._setupViewModel();
     this._spawnPoints = [];
     for (const team of ['t', 'ct']) {
-      // 5 точек вокруг спавна команды
+      // 5 точек вокруг спавна команды: кольцо + проверка минимальной дистанции,
+      // чтобы тела не появлялись друг в друге
+      const base = this.map.spawn[team];
+      const placed = [];
       for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        const base = this.map.spawn[team];
-        const p = this.map.grid.randomOpenNear(base.x + Math.cos(a) * 2.2, base.z + Math.sin(a) * 2.2, 2.4);
-        this._spawnPoints.push({ team, x: p.x, z: p.z });
+        const a = (i / 5) * Math.PI * 2 + 0.35;
+        let best = null, bestScore = -1;
+        for (let attempt = 0; attempt < 14; attempt++) {
+          const rad = 2.2 + (attempt % 4) * 0.85;
+          const ang = a + (attempt > 3 ? 0.5 : 0);
+          const c = this.map.grid.randomOpenNear(
+            base.x + Math.cos(ang) * rad,
+            base.z + Math.sin(ang) * rad,
+            1.6,
+          );
+          let minD = Infinity;
+          for (const q of placed) minD = Math.min(minD, Math.hypot(c.x - q.x, c.z - q.z));
+          minD = Math.min(minD, Math.hypot(c.x - base.x, c.z - base.z));
+          if (minD > bestScore) { bestScore = minD; best = c; }
+          if (minD >= 1.8) break;
+        }
+        placed.push(best || { x: base.x, z: base.z });
+        this._spawnPoints.push({ team, x: placed[i].x, z: placed[i].z });
       }
     }
     return this.mapDef;
