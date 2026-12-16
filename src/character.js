@@ -292,9 +292,33 @@ export class Fighter {
     if (this.ring && this.ring.material) this.ring.material.color.setHex(T.ring);
   }
 
+  /** Освободить геометрию/материалы откреплённой модели оружия. */
+  _disposeGroup(root) {
+    if (!root) return;
+    root.traverse((o) => {
+      if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
+      if (o.material) {
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of ms) {
+          if (m.userData?.shared) continue;
+          for (const k of Object.keys(m)) {
+            const v = m[k];
+            if (v && v.isTexture && !v.userData?.shared) v.dispose();
+          }
+          m.dispose();
+        }
+      }
+    });
+  }
+
   /** Установить модель оружия (THREE.Group) в руки. */
   setWeaponModel(group) {
-    this.weaponHolder.clear();
+    // старую модель надо освободить, иначе каждая смена оружия течёт
+    // геометрией и материалами (наблюдалось +70 геометрий за раунд)
+    for (const old of [...this.weaponHolder.children]) {
+      this.weaponHolder.remove(old);
+      this._disposeGroup(old);
+    }
     if (group) {
       group.position.set(0, 0, 0);
       group.rotation.set(0, 0, 0);
@@ -442,8 +466,10 @@ export class Fighter {
     this.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
-        if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
-        else if (o.material !== this.mats.body && o.material !== this.mats.skin) o.material.dispose();
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        // материалы бойца создаются персонально в makeBodyMaterials, поэтому
+        // освобождаем все — раньше body/skin пропускались и текли
+        for (const m of ms) m.dispose();
       }
     });
   }

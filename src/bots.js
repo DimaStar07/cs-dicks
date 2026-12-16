@@ -113,6 +113,10 @@ export class BotAI {
     this.buyDone = false;
     this.aimTargetPos = new THREE.Vector3();
     this.skillJitter = rand(-0.06, 0.06);
+    // таймеры «бесполезных» целей сбрасываем каждый раунд
+    this._ignore = null;
+    this._fightTarget = null;
+    this._fightT = 0;
   }
 
   onRoundStart() {
@@ -493,6 +497,8 @@ export class BotAI {
     let best = null, bestScore = Infinity;
     for (const o of g.pawns) {
       if (!o.alive || o.team === p.team) continue;
+      // недавно бесполезная цель — пропускаем, пока таймер не истечёт
+      if (this._ignore && this._ignore.get(o) > g.time) continue;
       const d = dist2d(p.pos, o.pos);
       if (d > 68) continue;
       const targetPos = o.eye;
@@ -592,6 +598,10 @@ export class BotAI {
     this._fightT += dt;
     const noProgress = this._fightT > 5 && d > 14 && d > this._fightD0 - 2;
     if (noProgress) {
+      // запоминаем бесполезную цель: 6 секунд не берём её снова, иначе
+      // _acquireTarget тут же вернёт её и бот опять встанет на 5 секунд
+      this._ignore = this._ignore || new Map();
+      this._ignore.set(t, g.time + 6);
       this.target = null;
       this._fightTarget = null;
       this._fightT = 0;

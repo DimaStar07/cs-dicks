@@ -207,11 +207,9 @@ class FighterPawn {
     this.switchCd = 0.32;
     this.scoped = 0;
     this.f.weapon = key;
+    // syncWeaponModel сам переприкрепляет вьюмодель игроку
     this.syncWeaponModel();
-    if (this === this.game.player) {
-      this.game.audio.switchWeapon();
-      this.game._attachViewModel();
-    }
+    if (this === this.game.player) this.game.audio.switchWeapon();
   }
 
   canBuy(key, team) {
@@ -223,9 +221,22 @@ class FighterPawn {
   }
 
   syncWeaponModel() {
+    // та же модель — ничего не пересоздаём (иначе течёт геометрия на каждый
+    // вызов, а он идёт после каждой смены оружия и у каждого бота)
+    if (this._vmKey === this.weaponKey && this.f.weaponHolder.children.length) return;
+    const oldView = this.viewModel;
     const g = buildWorldWeapon(this.weaponKey);
     this.f.setWeaponModel(g);
-    this.viewModel = buildViewModel(this.weaponKey);
+    // вьюмодель нужна только игроку: ботам она не рендерится, а раньше
+    // создавалась каждому и висела в памяти (основная причина роста счётчика)
+    if (this === this.game.player) {
+      this.viewModel = buildViewModel(this.weaponKey);
+      if (this.game.viewModelRoot) this.game._attachViewModel();
+    } else {
+      this.viewModel = null;
+    }
+    if (oldView) this.f._disposeGroup(oldView);
+    this._vmKey = this.weaponKey;
   }
   aimDir(out) {
     const yaw = this.input.yaw + this.recoil.x;
@@ -482,6 +493,21 @@ export class Game {
     this.pawns.length = 0;
     this.bots.length = 0;
     this.player = null;
+    if (this.bomb && this.bomb.mesh) {
+      this.scene.remove(this.bomb.mesh);
+      this.bomb.mesh.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      });
+      this.bomb.mesh = null;
+      this.bomb.light = null;
+    }
+    for (const pr of this.projectiles) {
+      if (!pr.mesh) continue;
+      this.scene.remove(pr.mesh);
+      pr.mesh.geometry?.dispose();
+      pr.mesh.material?.dispose();
+    }
     this.projectiles.length = 0;
     this.tracers.length = 0;
     this.effects.clear();
@@ -644,10 +670,20 @@ export class Game {
     }
 
     // эффекты
+    for (const pr of this.projectiles) {
+      if (!pr.mesh) continue;
+      this.scene.remove(pr.mesh);
+      pr.mesh.geometry?.dispose();
+      pr.mesh.material?.dispose();
+    }
     this.projectiles.length = 0;
     this.effects.clear();
     this.smokes.length = 0;
-    for (const d of this.decals) { this.scene.remove(d); d.geometry.dispose(); }
+    for (const d of this.decals) {
+      this.scene.remove(d);
+      d.geometry?.dispose();
+      d.material?.dispose();
+    }
     this.decals.length = 0;
     this.roundKills.length = 0;
 
@@ -1128,13 +1164,14 @@ export class Game {
       best = o; bestD = dist;
     }
     if (best) {
-      // удар в спину: угол между взглядом цели и направлением от цели к атакующему
+      // удар в спину: цель смотрит ОТ атакующего, т.е. скалярное произведение
+      // взгляда цели и направления на атакующего отрицательное
       const toAttacker = this._tmpB.copy(p.pos).sub(best.pos).setY(0).normalize();
       const look = this._tmpC.set(-Math.sin(best.input.yaw), 0, -Math.cos(best.input.yaw));
-      const fromBack = look.dot(toAttacker) > 0.55;
-      const head = Math.random() < 0.2;
+      const fromBack = look.dot(toAttacker) < -0.55;
+      // нож не «стреляет в голову»: удар фиксированный, спина — ×4.5 по таблице
       const base = fromBack ? (w.backstab || 180) : (w.damage || 40);
-      this._damage(best, base, p, 'knife', head && !fromBack, head ? 'chest' : 'chest');
+      this._damage(best, base, p, 'knife', false, 'chest');
       if (p === this.player) {
         this.onEvent({ type: 'hitmark' });
         if (fromBack) this.onEvent({ type: 'backstab' });
@@ -1351,7 +1388,17 @@ export class Game {
 
   // ---------------------------------------------------------------- бомба
   _spawnBombMesh(pos) {
-    if (this.bomb.mesh) this.scene.remove(this.bomb.mesh);
+    if (this.bomb.mesh) {
+      // убирая меш бомбы, освобождаем его геометрию и материалы: иначе каждая
+      // постановка/подбор бомбы оставляла в памяти 2 геометрии навсегда
+      this.scene.remove(this.bomb.mesh);
+      this.bomb.mesh.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      });
+      this.bomb.mesh = null;
+      this.bomb.light = null;
+    }
     const g = new THREE.Group();
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(0.34, 0.2, 0.22),
@@ -1486,7 +1533,11 @@ export class Game {
       if (g.fuse <= 0) {
         this._detonate(g);
         this.projectiles.splice(i, 1);
-        if (g.mesh) this.scene.remove(g.mesh);
+        if (g.mesh) {
+          this.scene.remove(g.mesh);
+          g.mesh.geometry?.dispose();
+          g.mesh.material?.dispose();
+        }
       }
     }
   }
@@ -1624,7 +1675,28 @@ export class Game {
   _attachViewModel() {
     const p = this.player;
     if (!p) return;
-    this.viewModelRoot.clear();
+    // уже прикреплена именно эта модель — повторно не трогаем: dispose и
+    // повторное добавление того же объекта оставило бы оружие без геометрии
+    if (this.viewGroup && this.viewGroup.children.length === 1
+        && this.viewGroup.children[0] === p.viewModel) return;
+    // освобождаем прошлую вьюмодель вместе с её геометрией и материалами:
+    // просто clear() оставляет их в памяти (утечка +70 геометрий за раунд)
+    for (const old of [...this.viewModelRoot.children]) {
+      this.viewModelRoot.remove(old);
+      old.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          const ms = Array.isArray(o.material) ? o.material : [o.material];
+          for (const m of ms) {
+            for (const k of Object.keys(m)) {
+              const v = m[k];
+              if (v && v.isTexture) v.dispose();
+            }
+            m.dispose();
+          }
+        }
+      });
+    }
     this.viewGroup = new THREE.Group();
     this.viewGroup.add(p.viewModel || buildViewModel(p.weaponKey));
     this.viewModelRoot.add(this.viewGroup);
@@ -2112,6 +2184,22 @@ class Effects {
         f.mat.opacity = Math.max(0, f.life / f.max) * 0.95;
         if (f.life <= 0) { f.mesh.visible = false; f.mat.opacity = 0; }
       }
+    }
+    // огонь: зона молотова реально жжёт всех в радиусе (раньше game.smokes
+    // только пополнялся и никогда не обновлялся — молотов не наносил урона)
+    const fires = this.game.smokes;
+    for (let i = fires.length - 1; i >= 0; i--) {
+      const s = fires[i];
+      s.t += dt;
+      if (s.type === 'fire') {
+        for (const p of this.game.pawns) {
+          if (!p.alive) continue;
+          const dx = p.pos.x - s.pos.x, dz = p.pos.z - s.pos.z;
+          if (dx * dx + dz * dz > s.r * s.r) continue;
+          this.game._damage(p, s.dps * dt, s.owner, 'molotov', false);
+        }
+      }
+      if (s.t > s.dur) fires.splice(i, 1);
     }
     // дым и огонь
     if (this.smokesFx) {
