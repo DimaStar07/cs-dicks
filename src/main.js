@@ -196,6 +196,9 @@ function handleEvent(e) {
     case 'plantTick':
       game.audio.reload();
       break;
+    case 'swapSides':
+      showCenter('СМЕНА СТОРОН', e.team === 't' ? 'теперь ты за террористов' : 'теперь ты за спецназ', false, 3.0);
+      break;
   }
 }
 

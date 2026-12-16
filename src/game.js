@@ -512,12 +512,40 @@ export class Game {
     if (!this._raf) this._loop();
   }
 
+  _swapSides() {
+    const m = this.match;
+    for (const p of this.pawns) {
+      const nt = p.team === 't' ? 'ct' : 't';
+      p.team = nt;
+      if (p.f) p.f.setTeam(nt);
+      // пистолет по новой стороне (только если не куплен свой)
+      if (!p.secondary || p.secondary === 'glock' || p.secondary === 'usp') {
+        p.secondary = nt === 't' ? 'glock' : 'usp';
+        p.f.weapons.secondary = p.secondary;
+      }
+      p.f.hasBomb = false;
+    }
+    [m.scoreT, m.scoreCT] = [m.scoreCT, m.scoreT];
+    [m.lossT, m.lossCT] = [m.lossCT, m.lossT];
+    // сторона игрока теперь другая — HUD и экран конца матча должны это знать
+    if (this.player) m.team = this.player.team;
+    this.onEvent({ type: 'swapSides', team: this.player ? this.player.team : m.team });
+  }
+
   startRound(first = false) {
     const m = this.match;
     m.round++;
     if (m.round > ROUND.maxRounds) {
       this.endMatch('НИЧЬЯ', 'лимит раундов');
       return;
+    }
+    // смена сторон после первой половины (как в CS: 12 раундов)
+    const half = ROUND.maxRounds / 2;
+    let swappedThisRound = false;
+    if (!m.halfSwapped && m.round > half) {
+      m.halfSwapped = true;
+      this._swapSides();
+      swappedThisRound = true;
     }
     m.phase = 'buy';
     m.phaseT = ROUND.freeze;

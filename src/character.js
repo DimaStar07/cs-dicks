@@ -278,6 +278,20 @@ export class Fighter {
 
   setVisible(v) { this.group.visible = v; }
 
+  /** Смена стороны: перекрашиваем материалы в цвета новой команды. */
+  setTeam(team) {
+    if (this.team === team) return;
+    this.team = team;
+    const T = TEAMS[team] || TEAMS.t;
+    const M = this.mats;
+    M.body.color.setHex(T.body);
+    M.bodyDark.color.setHex(T.bodyDark);
+    M.skin.color.setHex(T.skin);
+    M.cloth.color.setHex(T.bodyDark);
+    if (M.body.sheenColor) M.body.sheenColor.setHex(T.accent);
+    if (this.ring && this.ring.material) this.ring.material.color.setHex(T.ring);
+  }
+
   /** Установить модель оружия (THREE.Group) в руки. */
   setWeaponModel(group) {
     this.weaponHolder.clear();
