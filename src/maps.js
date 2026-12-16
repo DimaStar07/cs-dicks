@@ -457,7 +457,7 @@ export function buildMap(scene, renderer, def) {
   envBox.material.dispose();
 
   // ----- материалы -----
-  const groundMat = concreteMaterial({ seed: 91, repeat: [1, 1], base: def.ground, wet: false, normalStrength: 1.4 });
+  const groundMat = concreteMaterial({ seed: 91, repeat: [1, 1], base: def.ground, wet: false, normalStrength: 1.0, streakAmount: 0.05 });
   const wallMat = concreteMaterial({ seed: 33, repeat: [1, 1], base: def.wall, wet: false });
   const stoneMat = paintedMaterial({ seed: 12, base: [def.wall[0] * 0.85, def.wall[1] * 0.85, def.wall[2] * 0.82], size: 256 });
   const woodMat = paintedMaterial({ seed: 7, base: [0.26, 0.19, 0.13], size: 256 });

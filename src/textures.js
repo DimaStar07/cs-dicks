@@ -137,7 +137,7 @@ function colorCanvas(size, values, base) {
 /**
  * Бетон: пятна, мелкое зерно, потёки, ржавые разводы.
  */
-export function concreteMaterial({ size = 512, seed = 1, repeat = [4, 8], base = [0.34, 0.33, 0.31], wet = false, normalStrength = 2.2 } = {}) {
+export function concreteMaterial({ size = 512, seed = 1, repeat = [4, 8], base = [0.34, 0.33, 0.31], wet = false, normalStrength = 2.2, streakAmount = 0.45 } = {}) {
   const blotch = normalize01(fbm(size, 5, 5, seed));
   const grain = normalize01(fbm(size, 48, 3, seed + 31));
   const streaks = normalize01(fbm(size, 3, 4, seed + 77, 0.55, 5.0));
@@ -151,7 +151,7 @@ export function concreteMaterial({ size = 512, seed = 1, repeat = [4, 8], base =
     const b = blotch[i], g = grain[i], s = streaks[i], r = rust[i];
     height[i] = b * 0.55 + g * 0.45;
     let shade = 0.72 + b * 0.42 + g * 0.16;
-    shade *= 1.0 - Math.pow(s, 2.6) * 0.45;          // вертикальные потёки темнее
+    shade *= 1.0 - Math.pow(s, 2.6) * streakAmount;  // вертикальные потёки темнее
     shade *= 1.0 - Math.pow(Math.max(0, r - 0.74) / 0.26, 2) * 0.20; // рыжие разводы
     color[i] = Math.max(0.16, Math.min(1.55, shade));
     let rgh = 0.92 - b * 0.16 - g * 0.06;
