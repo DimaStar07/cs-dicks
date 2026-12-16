@@ -92,7 +92,9 @@ class FighterPawn {
   set pos(v) { this.f.pos.copy(v); }
 
   get eye() {
-    return new THREE.Vector3(
+    // Кэш на пауна: вызывается каждый кадр на каждого бота — без аллокаций.
+    const v = this._eyeTmp || (this._eyeTmp = new THREE.Vector3());
+    return v.set(
       this.f.pos.x,
       this.f.pos.y + this.f.eyeH - this.f.crouch * 0.42,
       this.f.pos.z,
@@ -388,14 +390,25 @@ export class Game {
       this.scene.remove(this.mapRoot);
       this.mapRoot.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
+        // материалы карты тоже чистим — иначе после смены карт копятся текстуры
+        if (o.material) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const mat of mats) {
+            for (const k of Object.keys(mat)) {
+              const v = mat[k];
+              if (v && v.isTexture) v.dispose();
+            }
+            mat.dispose();
+          }
+        }
       });
+      this.mapRoot = null;
     }
     this.clearEntities();
     this.mapDef = MAPS[id] || MAPS.dust2;
     const m = buildMap(this.scene, this.renderer, this.mapDef);
     this.mapRoot = m.root;
     this.map = m;
-    this.scene.fog = this.scene.fog;
     this._setupViewModel();
     this._spawnPoints = [];
     for (const team of ['t', 'ct']) {

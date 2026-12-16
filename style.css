@@ -436,6 +436,29 @@ html, body {
 .end-btns .btn-play { width: auto; padding: 12px 34px; margin: 0; }
 .end-btns .btn-ghost { padding: 12px 24px; }
 
+/* снайперский прицел */
+.scope-overlay {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+}
+.scope-overlay.hidden { display: none; }
+.scope-ring {
+  position: absolute; left: 50%; top: 50%;
+  width: min(78vh, 78vw); height: min(78vh, 78vw);
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  /* затемнение ВНЕ круга: огромная внешняя тень, сам круг прозрачный */
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.94);
+  border: 2px solid rgba(10, 10, 10, 0.95);
+}
+.scope-h {
+  position: absolute; left: 50%; top: 50%; width: min(78vh,78vw); height: 1px;
+  transform: translate(-50%,-50%); background: rgba(10,10,10,.75);
+}
+.scope-v {
+  position: absolute; left: 50%; top: 50%; height: min(78vh,78vw); width: 1px;
+  transform: translate(-50%,-50%); background: rgba(10,10,10,.75);
+}
+
 /* мини-карта */
 .minimap {
   position: absolute; left: 14px; top: 40px;

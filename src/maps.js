@@ -420,7 +420,7 @@ export function buildMap(scene, renderer, def) {
   });
   const sky = new THREE.Mesh(skyGeo, skyMat);
   sky.frustumCulled = false;
-  scene.add(sky);
+  root.add(sky);
 
   const envScene = new THREE.Scene();
   envScene.add(new THREE.Mesh(new THREE.BoxGeometry(100, 60, 100), new THREE.MeshBasicMaterial({ color: def.sky.mid, side: THREE.BackSide })));

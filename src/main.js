@@ -281,6 +281,8 @@ function handleState(s) {
   // прицел
   $('crosshair').classList.toggle('hidden', s.scoped > 0 || !s.alive);
   if (s.scoped > 0) $('crosshair').classList.add('hidden');
+  const scopeEl = $('scope-overlay');
+  if (scopeEl) scopeEl.classList.toggle('hidden', !(s.scoped > 0 && s.alive));
 
   // прогресс
   const pb = $('plant-bar');
