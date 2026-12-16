@@ -178,6 +178,9 @@ function handleEvent(e) {
     case 'hitmark':
       flashHitmark(false);
       break;
+    case 'hitmarkHead':
+      flashHitmark(false, true);
+      break;
     case 'damage':
       showDamageInfo(e);
       break;
@@ -471,12 +474,13 @@ function ensureDamageDir() {
   return el;
 }
 
-function flashHitmark(kill) {
+function flashHitmark(kill, head) {
   const h = $('hitmark');
   h.classList.toggle('kill', kill);
+  h.classList.toggle('head', !!head);
   h.classList.add('on');
   clearTimeout(h._t);
-  h._t = setTimeout(() => h.classList.remove('on'), 120);
+  h._t = setTimeout(() => h.classList.remove('on'), head ? 200 : 120);
 }
 
 // Всплывающая цифра урона у прицела: голова — жёлтым, тело — белым.

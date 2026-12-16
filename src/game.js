@@ -1051,13 +1051,13 @@ export class Game {
     this._tmpA.copy(muzzle).addScaledVector(dir, 1.2);
     this.effects.tracer(muzzle, this._tmpA, 0.05);
 
-    let hitAny = false;
+    let hitAny = false, headHit = false;
     for (let i = 0; i < pellets; i++) {
       const d = this._tmpDir.copy(dir);
       this._tmpB.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(spread);
       d.add(this._tmpB).normalize();
       const res = this._castShot(p, eye, d, w.range || 60);
-      if (res.hit) hitAny = true;
+      if (res.hit) { hitAny = true; if (res.head) headHit = true; }
       this.effects.tracer(muzzle, res.point, 0.055, 0.9);
     }
     if (p === this.player) {
@@ -1065,7 +1065,10 @@ export class Game {
       p.recoil.y += (w.kick || 1) * 0.0075;
       p.recoil.x += rand(-1, 1) * (w.kick || 1) * 0.0035;
       p.spreadHeat = Math.min(3, p.spreadHeat + (w.kick || 1) * 0.55);
-      if (hitAny) this.onEvent({ type: 'hitmark' });
+      if (hitAny) {
+        this.onEvent({ type: 'hitmark' });
+        if (headHit) { this.onEvent({ type: 'hitmarkHead' }); this.audio.headshot(); }
+      }
     }
     p.f.recoilT = 0.16;
     this._recoilViewModel(p);

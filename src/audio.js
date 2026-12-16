@@ -123,6 +123,12 @@ export class AudioFX {
     this._tone({ type: 'triangle', f0: 700, f1: 320, dur: 0.08, peak: 0.08 });
   }
 
+  // попадание в голову: звонкий «дзынь»
+  headshot() {
+    this._tone({ type: 'sine', f0: 1900, f1: 1500, dur: 0.09, peak: 0.2 });
+    this._tone({ type: 'sine', f0: 2600, f1: 2200, dur: 0.07, peak: 0.12, delay: 0.02 });
+  }
+
   splat() {
     this._noiseHit({ dur: 0.18, peak: 0.28, freq: 1100, q: 0.5, type: 'lowpass', sweep: 180 });
     this._tone({ type: 'sine', f0: 240, f1: 60, dur: 0.2, peak: 0.22 });

@@ -325,6 +325,8 @@ html, body {
 .hitmark::before { left: 50%; top: 0; width: 2px; height: 26px; margin-left: -1px; }
 .hitmark::after { top: 50%; left: 0; height: 2px; width: 26px; margin-top: -1px; }
 .hitmark.on { opacity: .9; }.hitmark.kill::before, .hitmark.kill::after { background: var(--red); }
+.hitmark.head::before, .hitmark.head::after { background: #ffd76a; box-shadow: 0 0 8px rgba(255,215,106,.9); }
+.hitmark.head { width: 34px; height: 34px; }
 
 .dmg-popup {
   position: absolute; left: 50%; top: calc(50% + 26px);
