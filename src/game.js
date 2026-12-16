@@ -1657,6 +1657,7 @@ export class Game {
       alive: p ? p.alive : false,
       blind: p ? p.blind : 0,
       scoped: p ? p.scoped : 0,
+      spread: p ? Math.min(1, p.spreadHeat / 3 + Math.min(1, Math.hypot(p.f.vel.x, p.f.vel.z) / 5) * 0.45) : 0,
       spectating: p && !p.alive && this.spectate ? this.spectate.name : null,
       bomb: bombInfo,
       kills: p ? p.f.kills : 0,
@@ -1829,6 +1830,13 @@ class Effects {
       this.spawnParticle(pos, v, this._sparkCol, rand(0.02, 0.055), rand(0.15, 0.35));
     }
     this.lightBurst(pos, 0xffb060, 2.2, 0.06);
+    // отметина от пули на стене/полу
+    const d = this.decal(pos, rand(0.05, 0.085), 0x14100c);
+    if (d) {
+      d.material.opacity = 0.85;
+      // сдвигаем чуть по нормали, чтобы не мерцало
+      if (normal) d.position.addScaledVector(normal, 0.02);
+    }
   }
 
   goo(pos, dir, n, scale = 1) {
@@ -1965,6 +1973,7 @@ class Effects {
       const old = this.game.decals.shift();
       this.scene.remove(old);
       old.geometry.dispose();
+      if (old.material) old.material.dispose();
     }
     return m;
   }

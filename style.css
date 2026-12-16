@@ -307,6 +307,12 @@ html, body {
 .crosshair i:nth-child(4) { top: 50%; right: 0; height: 2px; width: 6px; margin-top: -1px; }
 .crosshair b { position: absolute; left: 50%; top: 50%; width: 2px; height: 2px; background: #6ff07a; margin: -1px 0 0 -1px; }
 .crosshair.hidden { display: none; }
+/* динамический разброс: линии отодвигаются наружу через переменную --spread */
+.crosshair { --spread: 0px; }
+.crosshair i:nth-child(1) { transform: translateY(calc(var(--spread) * -1)); }
+.crosshair i:nth-child(2) { transform: translateY(var(--spread)); }
+.crosshair i:nth-child(3) { transform: translateX(calc(var(--spread) * -1)); }
+.crosshair i:nth-child(4) { transform: translateX(var(--spread)); }
 
 .hitmark {
   position: absolute; left: 50%; top: 50%; width: 26px; height: 26px;
