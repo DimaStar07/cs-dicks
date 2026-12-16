@@ -461,6 +461,9 @@ export function buildMap(scene, renderer, def) {
   const crateMat = new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.85, metalness: 0.03 });
   const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.62), roughness: 0.8, metalness: 0.05, color: 0xb0a898 });
 
+  // материалы карты складываем в один список — loadMap по нему всё освободит
+  const ownMaterials = [groundMat, wallMat, stoneMat, woodMat, metalMat, crateMat, crateMat2, skyMat];
+
   // ----- пол -----
   const floorGeo = new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2);
   floorGeo.rotateX(-Math.PI / 2);
@@ -668,7 +671,8 @@ export function buildMap(scene, renderer, def) {
     ct: new THREE.Vector3(def.spawns.ct.x, 0, def.spawns.ct.z),
   };
 
-  return { grid, root, colliders, spawn, def, sun, sky, dust, props, spawnPoints: { t: spawn.t, ct: spawn.ct } };
+  return { grid, root, colliders, spawn, def, sun, sky, dust, props, ownMaterials,
+    spawnPoints: { t: spawn.t, ct: spawn.ct } };
 }
 
 // ---------------------------------------------------------------------------

@@ -396,20 +396,28 @@ export class Game {
   loadMap(id) {
     if (this.mapRoot) {
       this.scene.remove(this.mapRoot);
+      const seenMats = new Set();
+      const seenTex = new Set();
+      // Освобождаем всё, что держит карта: геометрии, материалы и все их текстуры.
+      // Раньше текстура, встречавшаяся в нескольких материалах, dispose-илась
+      // повторно, а часть (sky shader, материалы, не видимые обходом) утекала.
       this.mapRoot.traverse((o) => {
-        if (o.geometry) o.geometry.dispose();
-        // материалы карты тоже чистим — иначе после смены карт копятся текстуры
-        if (o.material) {
-          const mats = Array.isArray(o.material) ? o.material : [o.material];
-          for (const mat of mats) {
-            for (const k of Object.keys(mat)) {
-              const v = mat[k];
-              if (v && v.isTexture) v.dispose();
-            }
-            mat.dispose();
-          }
+        if (o.geometry && !o.geometry.userData.disposed) {
+          o.geometry.dispose();
+          o.geometry.userData.disposed = true;
         }
+        const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+        for (const mat of mats) seenMats.add(mat);
       });
+      // материалы и текстуры берём ещё и из явного списка карты
+      for (const mat of (this.map && this.map.ownMaterials) || []) seenMats.add(mat);
+      for (const mat of seenMats) {
+        for (const k of Object.keys(mat)) {
+          const v = mat[k];
+          if (v && v.isTexture && !seenTex.has(v)) { seenTex.add(v); v.dispose(); }
+        }
+        mat.dispose();
+      }
       this.mapRoot = null;
     }
     this.clearEntities();
@@ -454,6 +462,13 @@ export class Game {
     this.tracers.length = 0;
     this.effects.clear();
     this.smokes.length = 0;
+    // декали: мало того, что чистим массив — убираем меши из сцены, иначе
+    // на каждой новой карте остаётся до 60 «мусорных» кругов (утечка)
+    for (const d of this.decals) {
+      this.scene.remove(d);
+      if (d.geometry) d.geometry.dispose();
+      if (d.material) d.material.dispose();
+    }
     this.decals.length = 0;
   }
 
