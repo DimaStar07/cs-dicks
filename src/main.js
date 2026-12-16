@@ -159,8 +159,13 @@ function handleEvent(e) {
       showCenter('ТЫ УБИТ', e.killer ? `убил: ${e.killer}` : '', false, 2.2);
       break;
     case 'kill':
-      addKillfeed(e.name, e.weapon, e.head, true);
       flashHitmark(true);
+      break;
+    case 'killAny':
+      addKillfeed(e.killer, e.weapon, e.head, e.killerIsPlayer, e.victim);
+      break;
+    case 'hurt':
+      flashHurt(e);
       break;
     case 'hitmark':
       flashHitmark(false);
@@ -203,7 +208,7 @@ function handleKey(code) {
   }
   if (game.mode !== 'playing' || !game.player) return;
   const p = game.player;
-  if (code === 'KeyR') p.input.reload = true;
+  if (code === 'KeyR') game.input.reloadQueued = true;
   if (code === 'Digit1') p.selectSlot(1);
   if (code === 'Digit2') p.selectSlot(2);
   if (code === 'Digit3') p.selectSlot(3);
@@ -413,6 +418,45 @@ function ensureFlash() {  let el = document.getElementById('flash-overlay');
   return el;
 }
 
+// Красная вспышка по краям + индикатор направления урона (как в CS2)
+function flashHurt(e) {
+  const el = ensureHurt();
+  const strength = e.head ? 1 : Math.min(0.85, 0.35 + (e.dmg || 10) / 60);
+  el.style.opacity = strength;
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.opacity = 0; }, 140);
+  // стрелка направления: куда смотреть, откуда стреляли
+  const arrow = ensureDamageDir();
+  const a = Math.atan2(-(e.ax - e.px), -(e.az - e.pz));
+  let rel = a - e.yaw;
+  while (rel > Math.PI) rel -= Math.PI * 2;
+  while (rel < -Math.PI) rel += Math.PI * 2;
+  arrow.style.transform = `translate(-50%,-50%) rotate(${-rel}rad)`;
+  arrow.style.opacity = 0.95;
+  clearTimeout(arrow._t);
+  arrow._t = setTimeout(() => { arrow.style.opacity = 0; }, 700);
+}
+
+function ensureHurt() {
+  let el = document.getElementById('hurt-overlay');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'hurt-overlay';
+    $('app').appendChild(el);
+  }
+  return el;
+}
+function ensureDamageDir() {
+  let el = document.getElementById('damage-dir');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'damage-dir';
+    el.innerHTML = '<i></i>';
+    $('app').appendChild(el);
+  }
+  return el;
+}
+
 function flashHitmark(kill) {
   const h = $('hitmark');
   h.classList.toggle('kill', kill);
@@ -452,11 +496,14 @@ function escapeHtml(s) {
 
 // ------------------------------------------------------------------ киллфид
 function feedClear() { $('killfeed').innerHTML = ''; }
-function addKillfeed(killer, weapon, head, playerKill) {
+function addKillfeed(killer, weapon, head, playerKill, victim) {
   const el = document.createElement('div');
   el.className = 'kf';
   const k = killer === 'ТЫ' || playerKill ? `<span class="me">${escapeHtml(killer)}</span>` : escapeHtml(killer);
-  el.innerHTML = `${k}<span class="w">${head ? '<span class="hs">⌖</span> ' : ''}[${escapeHtml(weapon)}]</span>→ ${escapeHtml('враг')}`;
+  const v = victim && victim !== 'враг'
+    ? (victim === 'ТЫ' ? '<span class="victim-me">ТЫ</span>' : escapeHtml(victim))
+    : escapeHtml(victim || 'враг');
+  el.innerHTML = `${k}<span class="w">${head ? '<span class="hs">⌖</span> ' : ''}[${escapeHtml(weapon)}]</span>→ ${v}`;
   $('killfeed').appendChild(el);
   setTimeout(() => el.remove(), 4500);
   while ($('killfeed').children.length > 6) $('killfeed').firstChild.remove();

@@ -493,3 +493,26 @@ html, body {
   position: absolute; inset: 0; background: #fff; opacity: 0;
   pointer-events: none; z-index: 22;
 }
+
+/* урон: красная виньетка по краям */
+#hurt-overlay {
+  position: absolute; inset: 0; pointer-events: none; z-index: 21; opacity: 0;
+  transition: opacity .16s ease-out;
+  background: radial-gradient(ellipse at center, rgba(140,0,0,0) 42%, rgba(150,0,0,.55) 78%, rgba(120,0,0,.85) 100%);
+}
+/* индикатор направления урона */
+#damage-dir {
+  position: absolute; left: 50%; top: 50%;
+  width: 220px; height: 220px; margin: 0;
+  pointer-events: none; z-index: 21; opacity: 0;
+  transform: translate(-50%,-50%);
+  transition: opacity .5s ease-out;
+}
+#damage-dir i {
+  position: absolute; left: 50%; top: -6px; width: 0; height: 0;
+  transform: translateX(-50%);
+  border-left: 14px solid transparent;
+  border-right: 14px solid transparent;
+  border-bottom: 22px solid rgba(255, 60, 40, .95);
+  filter: drop-shadow(0 0 6px rgba(255,40,20,.9));
+}

@@ -190,7 +190,12 @@ class FighterPawn {
     else if (slot === 3) this._switchTo('knife');
     else if (slot >= 4) {
       const keys = Object.keys(this.grenades).filter((k) => this.grenades[k] > 0);
-      if (keys[slot - 4]) this.grenadePending = keys[slot - 4];
+      const key = keys[slot - 4];
+      if (key) {
+        // граната не «выбирается в руку», а сразу готовится к броску
+        this.grenadePending = key;
+        if (this === this.game.player) this.game.input.pendingGrenade = key;
+      }
     }
   }
 
@@ -295,6 +300,8 @@ export class Game {
       dx: 0, dy: 0,
       locked: false,
       wheel: 0,
+      reloadQueued: false,
+      pendingGrenade: null,
     };
 
     this.settings = {
@@ -758,7 +765,8 @@ export class Game {
     inp.walk = k.has('ShiftLeft');
     inp.fire = this.input.mouseDown && this.match.phase !== 'buy';
     inp.alt = this.input.mouse2;
-    inp.reload = false;
+    inp.reload = !!this.input.reloadQueued;
+    this.input.reloadQueued = false;
     inp.use = k.has('KeyE');
 
     // плант / разминирование
@@ -1188,7 +1196,9 @@ export class Game {
     if (target === this.player) {
       this.cameraShake = Math.min(1.2, (this.cameraShake || 0) + 0.45);
       this.audio.hurt();
-      this.onEvent({ type: 'hurt', hp: Math.max(0, Math.round(target.f.hp)), dmg: Math.round(d), from: attacker ? attacker.name : '', head, zone });
+      this.onEvent({ type: 'hurt', hp: Math.max(0, Math.round(target.f.hp)), dmg: Math.round(d), from: attacker ? attacker.name : '', head, zone,
+        ax: attacker ? attacker.pos.x : target.pos.x, az: attacker ? attacker.pos.z : target.pos.z,
+        px: target.pos.x, pz: target.pos.z, yaw: target.input.yaw });
     } else if (attacker === this.player) {
       this.onEvent({ type: 'damage', name: target.name, hp: Math.max(0, Math.round(target.f.hp)), head, zone, dmg: Math.round(d) });
     }
@@ -1213,6 +1223,17 @@ export class Game {
     target.roundDead = true;
     if (attacker) attacker.f.kills++;
     target.f.deaths++;
+    // общий киллфид: видят все убийства, не только свои
+    const wAll = WEAPONS[weaponKey];
+    this.onEvent({
+      type: 'killAny',
+      killer: attacker ? attacker.name : 'мир',
+      victim: target.name,
+      weapon: wAll ? wAll.short || wAll.name : weaponKey,
+      head,
+      killerIsPlayer: attacker === this.player,
+      victimIsPlayer: target === this.player,
+    });
     if (attacker === this.player) {
       this.audio.splat();
       const w = WEAPONS[weaponKey];
