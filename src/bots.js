@@ -67,7 +67,7 @@ const HOLD = {
 };
 
 const BUY_RIFLES_T = ['ak47', 'sg553', 'galil'];
-const BUY_RIFLES_CT = ['m4a4', 'famas'];
+const BUY_RIFLES_CT = ['m4a4', 'm4a1', 'famas'];
 const BUY_SMG = ['mac10', 'mp9', 'ump', 'bizon'];
 
 export class BotAI {
@@ -236,9 +236,9 @@ export class BotAI {
     const rifleW = WEAPONS[rifle];
 
     if (budget >= 1000 && !p.f.helmet && (hasPrimary || budget > 3400)) {
-      p.money -= 1000; p.armor = 100; p.helmet = true; budget -= 1000;
+      p.money -= 1000; p.armor = 100; p.helmet = true; p.f.armor = 100; p.f.helmet = true; budget -= 1000;
     } else if (budget >= 650 && p.armor <= 0 && Math.random() < 0.7) {
-      p.money -= 650; p.armor = 60; budget -= 650;
+      p.money -= 650; p.armor = 100; p.f.armor = 100; budget -= 650;
     }
 
     if (!hasPrimary) {

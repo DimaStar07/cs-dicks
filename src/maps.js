@@ -16,10 +16,10 @@ const dust2 = {
   id: 'dust2',
   name: 'DUST II',
   sub: 'песок, длинная, мид, точка B',
-  sky: { top: 0x1a2438, mid: 0x5b6a80, horizon: 0xc8a878, sun: 0xffe6b8, sunDir: [0.55, 0.62, -0.55] },
-  fog: { color: 0xc2a37c, density: 0.0075 },
-  ground: [0.52, 0.44, 0.33],
-  wall: [0.62, 0.53, 0.40],
+  sky: { top: 0x3a6fa8, mid: 0x7fa8cc, horizon: 0xe0c49a, sun: 0xfff0cc, sunDir: [0.55, 0.62, -0.55] },
+  fog: { color: 0xd0b894, density: 0.0045 },
+  ground: [0.56, 0.48, 0.36],
+  wall: [0.68, 0.58, 0.44],
   rects: [
     // T spawn и выходы
     [-8, 28, 28, 46],
@@ -98,10 +98,10 @@ const anubis = {
   id: 'anubis',
   name: 'ANUBIS',
   sub: 'канал, храм, вода и колонны',
-  sky: { top: 0x101c30, mid: 0x2f4a68, horizon: 0xd8b06a, sun: 0xffe0a0, sunDir: [-0.5, 0.55, 0.6] },
-  fog: { color: 0xb69a70, density: 0.008 },
-  ground: [0.44, 0.40, 0.33],
-  wall: [0.68, 0.60, 0.46],
+  sky: { top: 0x4a86bc, mid: 0x8fb8d6, horizon: 0xe8d0a0, sun: 0xfff2d0, sunDir: [-0.5, 0.55, 0.6] },
+  fog: { color: 0xc8b294, density: 0.005 },
+  ground: [0.48, 0.44, 0.36],
+  wall: [0.72, 0.64, 0.50],
   rects: [
     // T spawn (юг)
     [-16, 26, 18, 44],
@@ -157,6 +157,48 @@ const anubis = {
 };
 
 export const MAPS = { dust2, anubis };
+
+// Простое склеивание геометрий одного формата (позиция/нормаль/uv),
+// чтобы длинные стены рисовались одним draw call без зависимостей.
+function mergeGeos(geos) {
+  let vCount = 0, iCount = 0;
+  for (const g of geos) { vCount += g.attributes.position.count; iCount += g.index ? g.index.count : 0; }
+  const out = new THREE.BufferGeometry();
+  const pos = new Float32Array(vCount * 3);
+  const nor = new Float32Array(vCount * 3);
+  const uv = new Float32Array(vCount * 2);
+  const idx = new Uint32Array(iCount);
+  let vo = 0, io = 0;
+  for (const g of geos) {
+    const p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv, ix = g.index;
+    pos.set(p.array, vo * 3);
+    nor.set(n.array, vo * 3);
+    uv.set(u.array, vo * 2);
+    for (let k = 0; k < ix.count; k++) idx[io + k] = ix.array[k] + vo;
+    vo += p.count; io += ix.count;  }
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeBoundingSphere();
+  return out;
+}
+
+// Мировая UV-проекция: текстура не растягивается и не рвётся на стыках сегментов.
+function worldUV(geo, tile = 4) {
+  const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const nx = Math.abs(n.getX(i)), ny = Math.abs(n.getY(i)), nz = Math.abs(n.getZ(i));
+    let u, v;
+    if (ny >= nx && ny >= nz) { u = x / tile; v = z / tile; }
+    else if (nx >= nz) { u = z / tile; v = y / tile; }
+    else { u = x / tile; v = y / tile; }
+    uv.setXY(i, u, v);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
 
 // ---------------------------------------------------------------------------
 //  Сетка карты: открытые клетки, стены, навигация
@@ -333,7 +375,7 @@ export function buildMap(scene, renderer, def) {
   const root = new THREE.Group();
   scene.add(root);
 
-  scene.background = new THREE.Color(def.fog.color).multiplyScalar(0.7);
+  scene.background = new THREE.Color(def.fog.color).multiplyScalar(0.86);
   scene.fog = new THREE.FogExp2(def.fog.color, def.fog.density);
 
   // ----- небо и солнце -----
@@ -389,8 +431,8 @@ export function buildMap(scene, renderer, def) {
   pmrem.dispose();
 
   // ----- материалы -----
-  const groundMat = concreteMaterial({ seed: 91, repeat: [26, 26], base: def.ground, wet: false, normalStrength: 1.4 });
-  const wallMat = concreteMaterial({ seed: 33, repeat: [3, 2], base: def.wall, wet: false });
+  const groundMat = concreteMaterial({ seed: 91, repeat: [1, 1], base: def.ground, wet: false, normalStrength: 1.4 });
+  const wallMat = concreteMaterial({ seed: 33, repeat: [1, 1], base: def.wall, wet: false });
   const stoneMat = paintedMaterial({ seed: 12, base: [def.wall[0] * 0.85, def.wall[1] * 0.85, def.wall[2] * 0.82], size: 256 });
   const woodMat = paintedMaterial({ seed: 7, base: [0.26, 0.19, 0.13], size: 256 });
   const metalMat = metalMaterial({ seed: 21, repeat: [1, 1] });
@@ -398,37 +440,54 @@ export function buildMap(scene, renderer, def) {
   const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.42), roughness: 0.8, metalness: 0.05 });
 
   // ----- пол -----
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2), groundMat);
-  floor.rotation.x = -Math.PI / 2;
+  const floorGeo = new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2);
+  floorGeo.rotateX(-Math.PI / 2);
+  // UV пола в мировых координатах — без гигантских растянутых пятен
+  {
+    const p = floorGeo.attributes.position, uv = floorGeo.attributes.uv;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 4, p.getZ(i) / 4);
+    uv.needsUpdate = true;
+  }
+  const floor = new THREE.Mesh(floorGeo, groundMat);
   floor.receiveShadow = true;
   root.add(floor);
 
-  // ----- стены одним инстансом -----
-  const wallCells = [];
-  for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) {
-      if (grid.isOpen(i, j)) continue;
-      // не плодим стены глубоко внутри массива (только те, что рядом с открытым)
-      let border = false;
-      for (let dj = -1; dj <= 1 && !border; dj++) {
-        for (let di = -1; di <= 1; di++) {
-          if (grid.isOpen(i + di, j + dj)) { border = true; break; }
-        }
+  // ----- стены: длинные сплошные пролёты вместо столбов из клеток -----
+  const isBorder = (i, j) => {
+    if (grid.isOpen(i, j)) return false;
+    for (let dj = -1; dj <= 1; dj++) {
+      for (let di = -1; di <= 1; di++) {
+        if (grid.isOpen(i + di, j + dj)) return true;
       }
-      if (border) wallCells.push([i, j]);
+    }
+    return false;
+  };
+  const wallSpans = [];
+  for (let j = 0; j < N; j++) {
+    let i = 0;
+    while (i < N) {
+      if (!isBorder(i, j)) { i++; continue; }
+      const start = i;
+      while (i < N && isBorder(i, j)) i++;
+      wallSpans.push({ start, len: i - start, j });
     }
   }
-  const wallGeo = new THREE.BoxGeometry(CELL, WALL_H, CELL);
-  const walls = new THREE.InstancedMesh(wallGeo, wallMat, wallCells.length);
-  walls.castShadow = true;
-  walls.receiveShadow = true;
-  const m4 = new THREE.Matrix4();
-  wallCells.forEach(([i, j], k) => {
-    m4.makeTranslation(grid.cellCenter(i), WALL_H / 2, grid.cellCenter(j));
-    walls.setMatrixAt(k, m4);
-  });
-  walls.instanceMatrix.needsUpdate = true;
-  root.add(walls);
+  if (wallSpans.length) {
+    const geos = [];
+    for (const w of wallSpans) {
+      const geo = new THREE.BoxGeometry(w.len * CELL, WALL_H, CELL);
+      geo.translate(-MAP_HALF + (w.start + w.len / 2) * CELL, WALL_H / 2, grid.cellCenter(w.j));
+      worldUV(geo, 5);
+      geos.push(geo);
+    }
+    const merged = mergeGeos(geos);
+    for (const g of geos) g.dispose();
+    const walls = new THREE.Mesh(merged, wallMat);
+    walls.castShadow = true;
+    walls.receiveShadow = true;
+    walls.frustumCulled = false;
+    root.add(walls);
+  }
 
   // ----- мелкие пропсы -----
   const props = [];
@@ -503,23 +562,23 @@ export function buildMap(scene, renderer, def) {
   }
 
   // ----- свет -----
-  const hemi = new THREE.HemisphereLight(0xbfd4ef, 0x6a5136, 1.15);
-  scene.add(hemi);
+  const hemi = new THREE.HemisphereLight(0xcfe2ff, 0x8a7350, 1.6);
+  root.add(hemi);
 
-  const sun = new THREE.DirectionalLight(def.sky.sun, 2.1);
+  const sun = new THREE.DirectionalLight(def.sky.sun, 2.6);
   sun.position.set(def.sky.sunDir[0] * 60, def.sky.sunDir[1] * 60, def.sky.sunDir[2] * 60);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -64;
-  sun.shadow.camera.right = 64;
-  sun.shadow.camera.top = 64;
-  sun.shadow.camera.bottom = -64;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = -52;
+  sun.shadow.camera.right = 52;
+  sun.shadow.camera.top = 52;
+  sun.shadow.camera.bottom = -52;
   sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 200;
-  sun.shadow.bias = -0.0008;
-  sun.shadow.normalBias = 0.04;
-  scene.add(sun);
-  scene.add(sun.target);
+  sun.shadow.camera.far = 180;
+  sun.shadow.bias = -0.0009;
+  sun.shadow.normalBias = 0.05;
+  root.add(sun);
+  root.add(sun.target);
 
   // амбиентная «пыль» в воздухе
   const dustGeo = new THREE.BufferGeometry();

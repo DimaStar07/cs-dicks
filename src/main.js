@@ -101,6 +101,7 @@ function startGame(opts = {}) {
   showScreen(null);
   $('hud').classList.add('show');
   $('lock-hint').classList.remove('hidden');
+  resetBuyState();
   game.settings.sens = +$('opt-sens').value;
   game.settings.fov = +$('opt-fov').value;
   game.settings.volume = +$('opt-vol').value;
@@ -305,16 +306,97 @@ function handleState(s) {
   if (s.spectating) { spec.textContent = 'ТЫ МЁРТВ · НАБЛЮДАЕШЬ ЗА ' + s.spectating; spec.classList.add('on'); }
   else spec.classList.remove('on');
 
+  // мини-карта (не чаще 5 раз в секунду)
+  const nowT = performance.now();
+  if (!window.__lastMini || nowT - window.__lastMini > 200) {
+    window.__lastMini = nowT;
+    drawMinimap(s);
+  }
+
   // магазин: обновляем доступность пока открыт
   if ($('buy').classList.contains('show')) {
     if (s.phase !== 'buy') closeBuy();
-    else renderBuy();
+    else refreshBuy();
   }
   if ($('scoreboard').classList.contains('show')) renderScoreboard();
 }
 
-function ensureFlash() {
-  let el = document.getElementById('flash-overlay');
+// ------------------------------------------------------------------ мини-карта
+let miniCache = null;
+let miniCacheMapId = null;
+function drawMinimap(s) {
+  const cv = $('minimap');
+  if (!cv || !game.map) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  const grid = game.map.grid;
+  const N = 48;
+  const cell = W / N;
+  const mapId = game.mapDef && game.mapDef.id;
+  if (miniCacheMapId !== mapId || !miniCache) {
+    // статичный слой: стены + точки A/B
+    miniCache = document.createElement('canvas');
+    miniCache.width = W; miniCache.height = H;
+    const c = miniCache.getContext('2d');
+    c.fillStyle = 'rgba(10,13,16,0.9)';
+    c.fillRect(0, 0, W, H);
+    c.fillStyle = 'rgba(150,140,120,0.32)';
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        if (grid.isOpen(i, j)) c.fillRect(i * cell, j * cell, cell + 0.4, cell + 0.4);
+      }
+    }
+    // точки
+    for (const site of (game.mapDef.sites || [])) {
+      const cx = (site.x + 48) / 96 * W;
+      const cy = (site.z + 48) / 96 * H;
+      c.fillStyle = 'rgba(232,193,74,0.18)';
+      c.beginPath(); c.arc(cx, cy, site.r / 96 * W, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = 'rgba(232,193,74,0.7)';
+      c.lineWidth = 1.5; c.stroke();
+      c.fillStyle = '#e8c14a';
+      c.font = 'bold 11px Bahnschrift, sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(site.key, cx, cy);
+    }
+    miniCacheMapId = mapId;
+  }
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(miniCache, 0, 0);
+
+  // pawns
+  if (s.pawns) {
+    for (const p of s.pawns) {
+      if (!p.alive && !p.isPlayer) continue;
+      const x = (p.x + 48) / 96 * W;
+      const y = (p.z + 48) / 96 * H;
+      const friendly = p.team === s.team;
+      ctx.beginPath();
+      ctx.arc(x, y, p.isPlayer ? 3.6 : 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = p.isPlayer ? '#fff' : friendly ? (p.team === 't' ? '#e8c14a' : '#5aa8ee') : '#e04a38';
+      ctx.fill();
+      if (p.isPlayer) {
+        // направление взгляда
+        const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + fx * 9, y + fz * 9);
+        ctx.stroke();
+      }
+    }
+  }
+  // бомба
+  if (s.bomb && s.bomb.dropped && game.bomb) {
+    const bx = (game.bomb.pos.x + 48) / 96 * W;
+    const by = (game.bomb.pos.z + 48) / 96 * H;
+    ctx.fillStyle = '#ff5a3c';
+    ctx.fillRect(bx - 2.5, by - 2.5, 5, 5);
+  }
+}
+
+function ensureFlash() {  let el = document.getElementById('flash-overlay');
   if (!el) {
     el = document.createElement('div');
     el.id = 'flash-overlay';
@@ -381,26 +463,50 @@ function renderScoreboard() {
 
 // ------------------------------------------------------------------ магазин
 let buyOpen = false;
-function updateBuyVisibility() {
-  if (game.match && game.match.phase === 'buy') {
-    if (game.match.round === 1) setTimeout(() => openBuy(true), 350);
+let buyOpenedForRound = -1;
+let buyRenderedForRound = -1;
+
+function resetBuyState() {
+  buyOpenedForRound = -1;
+  buyRenderedForRound = -1;
+  buyOpen = false;
+  $('buy').classList.remove('show');
+}
+
+function updateBuyVisibility(open) {
+  const m = game.match;
+  if (!m) return;
+  if (open) {
+    // открываем магазин ровно один раз за раунд, без setTimeout-шторма
+    if (m.phase === 'buy' && buyOpenedForRound !== m.round) {
+      buyOpenedForRound = m.round;
+      openBuy(true);
+    }
+  } else if (open === false) {
+    if ($('buy').classList.contains('show')) closeBuy();
   }
 }
-function openBuy(auto = false) {
+
+function openBuy() {
   if (!game.match || game.match.phase !== 'buy') return;
   buyOpen = true;
   $('buy').classList.add('show');
-  renderBuy();
+  if (buyRenderedForRound !== game.match.round) {
+    buyRenderedForRound = game.match.round;
+    buildBuyDOM();
+  }
+  refreshBuy();
   game.releaseLock();
 }
 function closeBuy() {
   buyOpen = false;
   $('buy').classList.remove('show');
-  if (game.mode === 'playing' && game.match && game.match.phase === 'buy') {
-    // остаёмся в заморозке, мышь можно вернуть кликом
-  }
 }
-$('buy-close').addEventListener('click', () => { closeBuy(); game.requestLock(); });
+$('buy-close').addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeBuy();
+  game.requestLock();
+});
 
 function buySections(team) {
   const sec = [];
@@ -425,12 +531,13 @@ function nameOf(key) {
   return key;
 }
 
-function renderBuy() {
+// Строим DOM магазина ОДИН раз на раунд. Клики — делегированные, поэтому
+// перестройка DOM никогда не съедает нажатие.
+function buildBuyDOM() {
   const p = game.player;
   if (!p) return;
   const cols = $('buy-cols');
   const secs = buySections(p.team);
-  // раскладываем секции по 4 колонкам вручную
   const columns = [
     [secs[0], secs[1]],
     [secs[2]],
@@ -446,16 +553,8 @@ function renderBuy() {
       for (const key of s.keys) {
         const price = priceOf(key);
         const w = WEAPONS[key];
-        const owned =
-          (w && w.slot === 'primary' && p.primary === key) ||
-          (w && w.slot === 'secondary' && p.secondary === key) ||
-          (w && w.slot === 'grenade' && (p.grenades[key] || 0) > 0) ||
-          (key === 'armor' && p.armor > 0) ||
-          (key === 'armorhelmet' && p.helmet) ||
-          (key === 'defuser' && p.defuser);
-        const can = p.money >= price && !owned && canBuyTeam(key, p.team);
         const tag = w && w.team !== 'both' && w.team !== p.team ? ' · не твоё' : '';
-        html += `<button class="buy-item ${can ? '' : 'disabled'}" data-buy="${key}">
+        html += `<button class="buy-item" data-buy="${key}" data-price="${price}">
           <span class="bi-name">${escapeHtml(nameOf(key))}${tag}</span>
           <span class="bi-price">$${price}</span></button>`;
       }
@@ -463,13 +562,33 @@ function renderBuy() {
     html += '</div>';
   });
   cols.innerHTML = html;
-  cols.querySelectorAll('.buy-item').forEach((b) => {
-    b.addEventListener('click', () => doBuy(b.dataset.buy, 0));
-  });
+}
+
+// Быстрое обновление состояния кнопок: только классы, без пересборки DOM.
+function refreshBuy() {
+  const p = game.player;
+  if (!p || !game.match) return;
+  const cols = $('buy-cols');
+  const btns = cols.querySelectorAll('.buy-item');
+  for (const b of btns) {
+    const key = b.dataset.buy;
+    const price = +b.dataset.price;
+    const w = WEAPONS[key];
+    const owned =
+      (w && w.slot === 'primary' && p.primary === key) ||
+      (w && w.slot === 'secondary' && p.secondary === key) ||
+      (w && w.slot === 'grenade' && (p.grenades[key] || 0) > 0) ||
+      (key === 'armor' && p.armor > 0) ||
+      (key === 'armorhelmet' && p.helmet) ||
+      (key === 'defuser' && p.defuser);
+    const can = p.money >= price && !owned && canBuyTeam(key, p.team);
+    b.classList.toggle('disabled', !can);
+    b.classList.toggle('owned', !!owned);
+  }
   $('buy-money').textContent = p.money;
   const lo = [];
   if (p.primary) lo.push(WEAPONS[p.primary].short);
-  lo.push(WEAPONS[p.secondary].short);
+  if (p.secondary) lo.push(WEAPONS[p.secondary].short);
   if (p.armor) lo.push(p.helmet ? 'БРОНЯ+ШЛЕМ' : 'БРОНЯ');
   const g = Object.keys(p.grenades).filter((k) => p.grenades[k] > 0).map((k) => WEAPONS[k].short);
   if (g.length) lo.push(...g);
@@ -477,6 +596,19 @@ function renderBuy() {
   $('buy-loadout').textContent = lo.join(' · ');
   $('buy-timer').textContent = Math.max(0, Math.ceil(game.match.phaseT));
 }
+
+// Делегированный клик: живёт даже если DOM пересобран.
+$('buy-cols').addEventListener('click', (e) => {
+  const btn = e.target.closest('.buy-item');
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (btn.classList.contains('disabled') && !btn.classList.contains('owned')) {
+    game.audio.switchWeapon();
+    return;
+  }
+  doBuy(btn.dataset.buy, 0);
+});
 
 function canBuyTeam(key, team) {
   const w = WEAPONS[key];
@@ -489,27 +621,29 @@ function doBuy(key, idx) {
   if (!p || game.match.phase !== 'buy') return;
   const price = priceOf(key);
   if (p.money < price) { game.audio.switchWeapon(); return; }
-  if (!canBuyTeam(key, p.team)) return;
+  if (!canBuyTeam(key, p.team)) { game.audio.switchWeapon(); return; }
   if (WEAPONS[key]) {
-    if (!p.canBuy(key, p.team)) return;
+    if (!p.canBuy(key, p.team)) { game.audio.switchWeapon(); return; }
     p.money -= price;
     p.giveWeapon(key);
     game.audio.pickup();
   } else if (GEAR[key]) {
     const g = GEAR[key];
     if (g.kind === 'armor') {
-      const wantArmor = key === 'armorhelmet' ? 100 : 100;
-      p.armor = wantArmor;
+      if (key === 'armorhelmet' && p.helmet) { game.audio.switchWeapon(); return; }
+      if (key === 'armor' && p.armor >= 100) { game.audio.switchWeapon(); return; }
+      p.armor = 100;
       if (key === 'armorhelmet') p.helmet = true;
       p.f.armor = p.armor; p.f.helmet = p.helmet;
       p.money -= price;
     } else if (g.kind === 'defuser') {
+      if (p.defuser) { game.audio.switchWeapon(); return; }
       p.defuser = true; p.f.hasDefuser = true; p.money -= price;
     }
     game.audio.pickup();
   }
   p.money = Math.max(0, Math.min(16000, p.money));
-  renderBuy();
+  refreshBuy();
 }
 
 // клик по окну магазина не должен лочиться

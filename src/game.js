@@ -219,24 +219,27 @@ class FighterPawn {
     this.f.setWeaponModel(g);
     this.viewModel = buildViewModel(this.weaponKey);
   }
-  aimDir() {
+  aimDir(out) {
     const yaw = this.input.yaw + this.recoil.x;
     const pitch = this.input.pitch + this.recoil.y;
-    return new THREE.Vector3(
+    const v = out || (this._aimTmp || (this._aimTmp = new THREE.Vector3()));
+    v.set(
       -Math.sin(yaw) * Math.cos(pitch),
       Math.sin(pitch),
       -Math.cos(yaw) * Math.cos(pitch),
     );
+    return v;
   }
 
-  muzzleWorld() {
-    const dir = this.aimDir();
+  muzzleWorld(out) {
+    const dir = this.aimDir(this._aimTmp2 || (this._aimTmp2 = new THREE.Vector3()));
     const eye = this.eye;
-    const right = new THREE.Vector3(dir.z, 0, -dir.x).normalize();
-    return eye.clone()
-      .addScaledVector(dir, 0.55)
-      .addScaledVector(right, 0.14)
-      .add(new THREE.Vector3(0, -0.12, 0));
+    const right = this._aimTmp3 || (this._aimTmp3 = new THREE.Vector3());
+    right.set(dir.z, 0, -dir.x).normalize();
+    const v = out || (this._muzzleTmp || (this._muzzleTmp = new THREE.Vector3()));
+    v.copy(eye).addScaledVector(dir, 0.55).addScaledVector(right, 0.14);
+    v.y -= 0.12;
+    return v;
   }
 }
 
@@ -252,9 +255,9 @@ export class Game {
     this.onState = opts.onState || (() => {});
 
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : 1.6));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : 1.35));
     this.renderer.shadowMap.enabled = this.quality !== 'low';
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -308,6 +311,17 @@ export class Game {
     this.fpsAvg = 60;
     this._loop = this._loop.bind(this);
     this._raf = null;
+    // временные векторы — переиспользуются в кадре, чтобы не плодить мусор
+    this._tmpA = new THREE.Vector3();
+    this._tmpB = new THREE.Vector3();
+    this._tmpC = new THREE.Vector3();
+    this._tmpDir = new THREE.Vector3();
+    this._tmpPoint = new THREE.Vector3();
+    this._tmpHitPoint = new THREE.Vector3();
+    this._tmpHitNormal = new THREE.Vector3();
+    this._shotResult = { hit: false, point: this._tmpPoint, head: false };
+    this._lowFpsTime = 0;
+    this._autoQuality = 0;
   }
 
   // ---------------------------------------------------------------- setup
@@ -498,13 +512,27 @@ export class Game {
     this.bomb.defusing = null;
     if (this.bomb.mesh) { this.scene.remove(this.bomb.mesh); this.bomb.mesh = null; }
 
-    // позиции
-    for (const p of this.pawns) {
-      const pts = this._spawnPoints.filter((s) => s.team === p.team);
-      const pt = pts[(Math.random() * pts.length) | 0] || this.map.spawn[p.team];
+    // позиции: каждому пауну — своя точка, без наложения тел друг на друга
+    const spawnPts = {};
+    for (const team of ['t', 'ct']) {
+      const pts = this._spawnPoints.filter((s) => s.team === team).slice();
+      // перемешиваем и раздаём по одной
+      for (let i = pts.length - 1; i > 0; i--) {
+        const j = (Math.random() * (i + 1)) | 0;
+        [pts[i], pts[j]] = [pts[j], pts[i]];
+      }
+      spawnPts[team] = pts;
+    }
+    const used = { t: 0, ct: 0 };
+    // сначала игрок, чтобы ему не досталось место бота
+    const ordered = this.pawns.slice().sort((a, b) => (a.isBot ? 1 : 0) - (b.isBot ? 1 : 0));
+    for (const p of ordered) {
+      const list = spawnPts[p.team];
+      const pt = list[used[p.team] % list.length] || this.map.spawn[p.team];
+      used[p.team]++;
       const def = this.mapDef.spawns[p.team];
       p.pos.set(pt.x, 0, pt.z);
-      p.input.yaw = def.yaw + rand(-0.25, 0.25);
+      p.input.yaw = def.yaw + rand(-0.15, 0.15);
       p.input.pitch = 0;
       p.resetForRound({ x: pt.x, z: pt.z }, p.input.yaw);
       p.roundDead = false;
@@ -595,7 +623,32 @@ export class Game {
     this.fpsAvg = this.fpsAvg * 0.94 + (1 / dt) * 0.06;
     this.time += dt;
     this.step(dt);
-    this.render();
+    // не рендерим пустоту в меню и на паузе — это грело GPU впустую
+    if (this.mode === 'playing' || this.mode === 'matchEnd') this.render();
+    this._autoTune(dt);
+  }
+
+  _autoTune(dt) {
+    if (this.mode !== 'playing' || this._autoQuality >= 2) return;
+    if (this.fpsAvg < 45) {
+      this._lowFpsTime += dt;
+    } else {
+      this._lowFpsTime = Math.max(0, this._lowFpsTime - dt * 0.5);
+    }
+    if (this._lowFpsTime > 1.5) {
+      this._lowFpsTime = 0;
+      this._autoQuality++;
+      if (this._autoQuality === 1) {
+        // шаг 1: снижаем разрешение
+        this.renderer.setPixelRatio(1);
+        this._resize();
+      } else if (this._autoQuality === 2) {
+        // шаг 2: выключаем тени
+        this.renderer.shadowMap.enabled = false;
+        if (this.map && this.map.sun) this.map.sun.castShadow = false;
+        this.scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+      }
+    }
   }
 
   step(dt) {
@@ -882,14 +935,15 @@ export class Game {
     }
     if (p.fireCd > 0) return;
     const rate = w.rate || 0.5;
-    p.fireCd = rate;
+    // переносим остаток в следующий выстрел, чтобы темп не «плыл» на низком FPS
+    p.fireCd = rate + Math.min(0, p.fireCd);
     this._firePawn(p);
   }
 
   _firePawn(p) {
     const w = p.weapon;
     const eye = p.eye;
-    let dir = p.aimDir();
+    const dir = p.aimDir();
     // дрожание рук
     const moving = Math.hypot(p.f.vel.x, p.f.vel.z);
     const heat = p.spreadHeat;
@@ -911,13 +965,14 @@ export class Game {
       this.audio.seed();
     }
     // трассер
-    this.effects.tracer(muzzle, muzzle.clone().addScaledVector(dir, 1.2), 0.05);
+    this._tmpA.copy(muzzle).addScaledVector(dir, 1.2);
+    this.effects.tracer(muzzle, this._tmpA, 0.05);
 
     let hitAny = false;
     for (let i = 0; i < pellets; i++) {
-      const d = dir.clone();
-      const off = new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(spread);
-      d.add(off).normalize();
+      const d = this._tmpDir.copy(dir);
+      this._tmpB.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(spread);
+      d.add(this._tmpB).normalize();
       const res = this._castShot(p, eye, d, w.range || 60);
       if (res.hit) hitAny = true;
       this.effects.tracer(muzzle, res.point, 0.055, 0.9);
@@ -937,21 +992,32 @@ export class Game {
   _knifeAttack(p) {
     const eye = p.eye;
     const dir = p.aimDir();
+    const w = p.weapon || WEAPONS.knife;
     let best = null, bestD = 2.6;
     for (const o of this.pawns) {
       if (!o.alive || o === p || o.team === p.team) continue;
-      const to = o.pos.clone().setY(o.f.eyeH * 0.6).sub(eye);
-      if (to.length() > bestD) continue;
-      if (to.normalize().dot(dir) < 0.55) continue;
-      best = o; bestD = to.length();
+      this._tmpA.copy(o.pos).setY(o.f.eyeH * 0.6).sub(eye);
+      const dist = this._tmpA.length();
+      if (dist > bestD) continue;
+      if (this._tmpA.normalize().dot(dir) < 0.55) continue;
+      best = o; bestD = dist;
     }
     if (best) {
+      // удар в спину: угол между взглядом цели и направлением от цели к атакующему
+      const toAttacker = this._tmpB.copy(p.pos).sub(best.pos).setY(0).normalize();
+      const look = this._tmpC.set(-Math.sin(best.input.yaw), 0, -Math.cos(best.input.yaw));
+      const fromBack = look.dot(toAttacker) > 0.55;
       const head = Math.random() < 0.2;
-      this._damage(best, best === p ? 0 : (head ? 90 : 42), p, 'knife', head);
-      if (p === this.player) this.onEvent({ type: 'hitmark' });
+      const base = fromBack ? (w.backstab || 180) : (w.damage || 40);
+      this._damage(best, base, p, 'knife', head && !fromBack, head ? 'chest' : 'chest');
+      if (p === this.player) {
+        this.onEvent({ type: 'hitmark' });
+        if (fromBack) this.onEvent({ type: 'backstab' });
+      }
     }
     if (p === this.player) this.audio.switchWeapon();
-    this.effects.tracer(eye, eye.clone().addScaledVector(dir, 1.0), 0.05, 0.4);
+    this._tmpA.copy(eye).addScaledVector(dir, 1.0);
+    this.effects.tracer(eye, this._tmpA, 0.05, 0.4);
   }
 
   _castShot(src, eye, dir, range) {
@@ -965,37 +1031,40 @@ export class Game {
       if (!o.alive || o === src || o.team === src.team) continue;
       const hit = this._raySphere(eye, dir, o);
       if (hit && hit.dist < bestDist) {
-        best = { pawn: o, dist: hit.dist, head: hit.head };
+        best = { pawn: o, dist: hit.dist, head: hit.head, zone: hit.zone || 'chest' };
         bestDist = hit.dist;
       }
     }
-    const point = eye.clone().addScaledVector(dir, Math.min(bestDist, range));
+    const point = this._tmpPoint.copy(eye).addScaledVector(dir, Math.min(bestDist, range));
     if (best) {
       const w = src.weapon;
       let dmg = w.damage || 30;
       const falloff = w.falloff || 0;
       const k = clamp(1 - (best.dist / (w.range || 60)) * falloff * 1.4, 0.18, 1);
       dmg *= k;
-      this._damage(best.pawn, dmg, src, w.key, best.head);
-      const color = best.head ? 0xffe28a : 0xd94a3a;
+      this._damage(best.pawn, dmg, src, w.key, best.head, best.zone);
       this.effects.goo(point, dir, 6, best.head ? 1.4 : 0.8);
     } else if (wallHit) {
-      this.effects.spark(wallHit.point, wallHit.normal);
+      this.effects.spark(point, wallHit.normal);
     }
-    return { hit: !!best, point, head: best ? best.head : false };
+    this._shotResult.hit = !!best;
+    this._shotResult.head = best ? best.head : false;
+    return this._shotResult;
   }
 
   _raySphere(eye, dir, pawn) {
     // приближение: цилиндр по телу + сфера головы
     const bodyH = 1.25;
-    const feet = pawn.f.pos.clone();
-    const headC = feet.clone().setY(pawn.f.eyeH + 0.06 - pawn.f.crouch * 0.42);
+    const feet = pawn.f.pos;
+    const headY = feet.y + pawn.f.eyeH + 0.06 - pawn.f.crouch * 0.42;
     // голова
-    const hd = new THREE.Vector3().subVectors(headC, eye);
-    const tHead = hd.dot(dir);
+    const hdx = feet.x - eye.x, hdy = headY - eye.y, hdz = feet.z - eye.z;
+    const tHead = hdx * dir.x + hdy * dir.y + hdz * dir.z;
     if (tHead > 0) {
-      const p = eye.clone().addScaledVector(dir, tHead);
-      if (p.distanceTo(headC) < 0.24) return { dist: tHead, head: true };
+      const px = eye.x + dir.x * tHead - feet.x;
+      const py = eye.y + dir.y * tHead - headY;
+      const pz = eye.z + dir.z * tHead - feet.z;
+      if (px * px + py * py + pz * pz < 0.24 * 0.24) return { dist: tHead, head: true };
     }
     // тело (цилиндр)
     const ox = eye.x - feet.x, oz = eye.z - feet.z;
@@ -1005,41 +1074,48 @@ export class Game {
     const c = ox * ox + oz * oz - pawn.f.radius * pawn.f.radius * 1.35;
     const disc = b * b - 4 * a * c;
     if (disc < 0) return null;
-    const t = (-b - Math.sqrt(disc)) / (2 * a);
+    const sq = Math.sqrt(disc);
+    let t = (-b - sq) / (2 * a);
+    if (t < 0) t = (-b + sq) / (2 * a);
     if (t < 0) return null;
     const y = eye.y + dir.y * t - feet.y;
     if (y < 0.08 || y > bodyH + 0.2) return null;
-    return { dist: t, head: false };
+    // зона: ноги 0..0.42, живот 0.42..0.72, грудь 0.72..1.22
+    let zone = 'chest';
+    if (y < 0.42) zone = 'legs';
+    else if (y < 0.72) zone = 'stomach';
+    return { dist: t, head: false, zone };
   }
 
   _raycastWalls(eye, dir, range) {
     // DDA по клеткам
     const g = this.map.grid;
-    let x = eye.x, z = eye.z;
-    const maxT = range;
     const step = 0.18;
-    let prev = new THREE.Vector3(x, eye.y, z);
-    for (let t = 0; t < maxT; t += step) {
-      x = eye.x + dir.x * t;
-      z = eye.z + dir.z * t;
+    let px = eye.x, py = eye.y, pz = eye.z;
+    for (let t = step; t < range; t += step) {
+      const x = eye.x + dir.x * t;
+      const z = eye.z + dir.z * t;
       const y = eye.y + dir.y * t;
-      if (y < 0.02 || y > 4.6) {
-        if (y < 0.02) {
-          return { dist: t, point: new THREE.Vector3(x, 0.02, z), normal: new THREE.Vector3(0, 1, 0) };
-        }
-        continue;
+      if (y < 0.02) {
+        this._tmpHitPoint.set(x, 0.02, z);
+        this._tmpHitNormal.set(0, 1, 0);
+        return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal };
       }
+      if (y > 4.6) { px = x; py = y; pz = z; continue; }
       if (!g.openAt(x, z)) {
-        const n = new THREE.Vector3(prev.x - x, 0, prev.z - z).normalize();
-        return { dist: t, point: new THREE.Vector3(x, y, z), normal: n };
+        this._tmpHitPoint.set(x, y, z);
+        this._tmpHitNormal.set(px - x, 0, pz - z).normalize();
+        return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal };
       }
       // пропсы
       for (const c of this.map.colliders) {
         if (Math.abs(x - c.x) < c.hw && Math.abs(z - c.z) < c.hd && y < (c.h || 1.2)) {
-          return { dist: t, point: new THREE.Vector3(x, y, z), normal: new THREE.Vector3(-dir.x, 0, -dir.z).normalize() };
+          this._tmpHitPoint.set(x, y, z);
+          this._tmpHitNormal.set(-dir.x, 0, -dir.z).normalize();
+          return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal };
         }
       }
-      prev.set(x, y, z);
+      px = x; py = y; pz = z;
     }
     return null;
   }
@@ -1049,31 +1125,40 @@ export class Game {
     return pos.distanceTo(this.player.eye) < 34;
   }
 
-  _damage(target, dmg, attacker, weaponKey, head) {
+  _damage(target, dmg, attacker, weaponKey, head, zone = 'chest') {
     if (!target.alive) return;
-    const w = WEAPONS[weaponKey] || { armorPen: 0.6, headMul: 3.5 };
+    const w = WEAPONS[weaponKey] || { armorPen: 0.6, headMul: 4.0 };
     let d = dmg;
-    let armorDmg = 0;
-    if (head) d *= (w.headMul || 3.5);
-    if (target.f.armor > 0) {
+    // ---- зоны попадания CS2 ----
+    if (head) d *= (w.headMul || 4.0);
+    else if (zone === 'stomach') d *= 1.25;
+    else if (zone === 'legs') d *= 0.75;
+    else d *= 1.0;
+    // ---- броня: реальная формула CS ----
+    const armored = target.f.armor > 0 && (!head || target.f.helmet);
+    if (armored) {
       const pen = w.armorPen ?? 0.6;
-      const raw = d;
-      const arm = Math.min(target.f.armor, raw * (1 - pen) * 0.9);
-      d = raw * (0.35 + pen * 0.65);
-      target.f.armor = Math.max(0, target.f.armor - arm);
-      armorDmg = arm;
-      d = Math.max(d - armorDmg * 0.35, raw * 0.22);
+      const afterArmor = d * pen;
+      let armorLoss = (d - afterArmor) * 0.5;
+      if (armorLoss > target.f.armor) {
+        // броня не выдерживает — урон растёт до полного
+        armorLoss = target.f.armor;
+        d = d - armorLoss;
+        target.f.armor = 0;
+      } else {
+        target.f.armor = Math.max(0, target.f.armor - armorLoss);
+        d = afterArmor;
+      }
     }
-    if (head && target.f.helmet) d *= 0.62;
     target.f.hp -= d;
     target.f.hitFlash = 0.16;
     target.lastDamageFrom = attacker;
     if (target === this.player) {
       this.cameraShake = Math.min(1.2, (this.cameraShake || 0) + 0.45);
       this.audio.hurt();
-      this.onEvent({ type: 'hurt', hp: Math.max(0, Math.round(target.f.hp)), dmg: Math.round(d), from: attacker ? attacker.name : '' });
+      this.onEvent({ type: 'hurt', hp: Math.max(0, Math.round(target.f.hp)), dmg: Math.round(d), from: attacker ? attacker.name : '', head, zone });
     } else if (attacker === this.player) {
-      this.onEvent({ type: 'damage', name: target.name, hp: Math.max(0, Math.round(target.f.hp)), head, dmg: Math.round(d) });
+      this.onEvent({ type: 'damage', name: target.name, hp: Math.max(0, Math.round(target.f.hp)), head, zone, dmg: Math.round(d) });
     }
     // бот чувствует урон
     if (target.isBot && target.controller && attacker) target.controller.onDamaged(attacker);
@@ -1100,7 +1185,8 @@ export class Game {
       this.audio.splat();
       const w = WEAPONS[weaponKey];
       this.onEvent({ type: 'kill', name: target.name, weapon: w ? w.name : weaponKey, head });
-      this.player.money = clamp(this.player.money + (weaponKey === 'knife' ? 1500 : 300), 0, 16000);
+      const reward = w && w.killReward != null ? w.killReward : 300;
+      this.player.money = clamp(this.player.money + reward, 0, 16000);
     } else if (target === this.player) {
       this.audio.death();
       this.onEvent({ type: 'death', killer: attacker ? attacker.name : 'мир' });
@@ -1426,9 +1512,9 @@ export class Game {
     this._lastYaw = view.input.yaw;
     const bob = Math.sin(view.footPhase * 1.4) * Math.min(0.02, sp * 0.006);
 
-    this.viewGroup.position.set(0.19 + this._vmSway.x * 0.2, -0.13 + bob, -0.34);
-    this.viewGroup.rotation.set(0.02, 0.26, 0.02);
-    this.viewGroup.scale.setScalar(0.58);
+    this.viewGroup.position.set(0.26 + this._vmSway.x * 0.2, -0.26 + bob, -0.50);
+    this.viewGroup.rotation.set(0.05, 0.13, 0.04);
+    this.viewGroup.scale.setScalar(0.55);
     this._vmKick = Math.max(0, (this._vmKick || 0) - dt * 7);
     this.viewGroup.position.z += this._vmKick * (w.kick || 1) * 0.035;
     this.viewGroup.rotation.x = -this._vmKick * 0.07;
@@ -1516,8 +1602,70 @@ class Effects {
     this.items = [];
     this.tracerPool = [];
     this.pointLights = [];
+    this.flashPool = [];
     this.grenadeFx = [];
     this._initParticles();
+    this._initLightPool();
+    this._initTracerPool();
+    this._initFlashPool();
+    this._burstIdx = 0;
+    this._tracerIdx = 0;
+    this._flashIdx = 0;
+    this._tmpV1 = new THREE.Vector3();
+    this._tmpV2 = new THREE.Vector3();
+    this._tmpV3 = new THREE.Vector3();
+    this._sparkCol = new THREE.Color(1, 0.72, 0.35);
+    this._gooCol = new THREE.Color(0.72, 0.05, 0.06);
+    this._dustCol = new THREE.Color(0.62, 0.55, 0.44);
+    this._flashCol = new THREE.Color(1, 0.78, 0.42);
+    this._fireCol = new THREE.Color(1, 0.65, 0.2);
+    this._explGeo = new THREE.SphereGeometry(1, 16, 12);
+    this._explMat = new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false });
+    this._flashBallGeo = new THREE.SphereGeometry(0.4, 12, 8);
+    this._flashBallMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 });
+  }
+
+  // --- Пул источников света: НИКОГДА не создаём PointLight в кадре.
+  // Раньше каждый выстрел создавал новый свет → десятки источников → вылет.
+  _initLightPool() {
+    for (let i = 0; i < 3; i++) {
+      const l = new THREE.PointLight(0xffffff, 0, 14, 2);
+      l.position.set(0, -100, 0);
+      l.castShadow = false;
+      this.scene.add(l);
+      this.pointLights.push({ light: l, life: 0, max: 1, base: 0 });
+    }
+  }
+
+  _initTracerPool() {
+    // геометрия из двух вершин, обновляем позиции — ноль аллокаций на выстрел
+    for (let i = 0; i < 16; i++) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3).setUsage(THREE.DynamicDrawUsage));
+      const mat = new THREE.LineBasicMaterial({
+        color: 0xffe6a8, transparent: true, opacity: 0, depthWrite: false,
+      });
+      const line = new THREE.Line(geo, mat);
+      line.frustumCulled = false;
+      line.visible = false;
+      this.scene.add(line);
+      this.tracerPool.push({ line, geo, mat, life: 0, max: 0.06, alpha: 1 });
+    }
+  }
+
+  _initFlashPool() {
+    const geo = new THREE.SphereGeometry(0.09, 8, 6);
+    this._flashGeo = geo;
+    for (let i = 0; i < 10; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffd68a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.visible = false;
+      m.frustumCulled = false;
+      this.scene.add(m);
+      this.flashPool.push({ mesh: m, mat, life: 0, max: 0.05 });
+    }
   }
 
   _initParticles() {
@@ -1576,55 +1724,60 @@ class Effects {
   }
 
   tracer(from, to, life = 0.06, alpha = 1) {
-    const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-    const mat = new THREE.LineBasicMaterial({
-      color: 0xffe6a8, transparent: true, opacity: 0.75 * alpha, depthWrite: false,
-    });
-    const line = new THREE.Line(geo, mat);
-    this.scene.add(line);
-    this.items.push({ obj: line, life, max: life, geo, update: null });
+    const t = this.tracerPool[this._tracerIdx % this.tracerPool.length];
+    this._tracerIdx++;
+    if (!t) return;
+    const pos = t.geo.attributes.position;
+    pos.array[0] = from.x; pos.array[1] = from.y; pos.array[2] = from.z;
+    pos.array[3] = to.x; pos.array[4] = to.y; pos.array[5] = to.z;
+    pos.needsUpdate = true;
+    t.geo.computeBoundingSphere();
+    t.line.visible = true;
+    t.mat.opacity = 0.75 * alpha;
+    t.life = life; t.max = life; t.alpha = alpha;
   }
 
   spark(pos, normal) {
     for (let i = 0; i < 5; i++) {
-      const v = new THREE.Vector3(rand(-1, 1), rand(0.2, 1.6), rand(-1, 1)).multiplyScalar(2.4);
+      const v = this._tmpV1.set(rand(-1, 1), rand(0.2, 1.6), rand(-1, 1)).multiplyScalar(2.4);
       if (normal) v.addScaledVector(normal, 1.6);
-      this.spawnParticle(pos.clone(), v, new THREE.Color(1, 0.72, 0.35), rand(0.02, 0.055), rand(0.15, 0.35));
+      this.spawnParticle(pos, v, this._sparkCol, rand(0.02, 0.055), rand(0.15, 0.35));
     }
     this.lightBurst(pos, 0xffb060, 2.2, 0.06);
   }
 
   goo(pos, dir, n, scale = 1) {
-    const col = new THREE.Color(0.72, 0.05, 0.06);
+    const col = this._gooCol;
     for (let i = 0; i < n; i++) {
-      const v = dir.clone().multiplyScalar(rand(1, 4)).add(new THREE.Vector3(rand(-1, 1), rand(-0.2, 1.4), rand(-1, 1)).multiplyScalar(2.2));
-      this.spawnParticle(pos.clone(), v, col, rand(0.02, 0.06) * scale, rand(0.25, 0.6));
+      const v = this._tmpV1.copy(dir).multiplyScalar(rand(1, 4))
+        .add(this._tmpV2.set(rand(-1, 1), rand(-0.2, 1.4), rand(-1, 1)).multiplyScalar(2.2));
+      this.spawnParticle(pos, v, col, rand(0.02, 0.06) * scale, rand(0.25, 0.6));
     }
     const decal = this.decal(pos, 0.28 * scale, 0x5a0b0c);
-    if (decal) {
-      decal.rotation.z = Math.random() * Math.PI * 2;
-    }
+    if (decal) decal.rotation.z = Math.random() * Math.PI * 2;
   }
 
   dust(pos, n, scale = 1) {
-    const col = new THREE.Color(0.62, 0.55, 0.44);
+    const col = this._dustCol;
     for (let i = 0; i < n; i++) {
-      const v = new THREE.Vector3(rand(-1, 1), rand(0.2, 0.9), rand(-1, 1)).multiplyScalar(0.9 * scale);
-      this.spawnParticle(pos.clone().setY(rand(0.02, 0.16)), v, col, rand(0.04, 0.11) * scale, rand(0.3, 0.7));
+      const v = this._tmpV1.set(rand(-1, 1), rand(0.2, 0.9), rand(-1, 1)).multiplyScalar(0.9 * scale);
+      this.spawnParticle(this._tmpV2.copy(pos).setY(rand(0.02, 0.16)), v, col, rand(0.04, 0.11) * scale, rand(0.3, 0.7));
     }
   }
 
   muzzleFlash(pos, dir, scale = 1) {
-    const geo = new THREE.SphereGeometry(0.09 * scale, 8, 6);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffd68a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
-    const m = new THREE.Mesh(geo, mat);
-    m.position.copy(pos);
-    m.scale.set(1, 1, 1.8);
-    this.scene.add(m);
-    this.items.push({ obj: m, life: 0.05, max: 0.05, geo });
+    const f = this.flashPool[this._flashIdx % this.flashPool.length];
+    this._flashIdx++;
+    if (!f) return;
+    f.mesh.position.copy(pos);
+    f.mesh.scale.set(scale, scale, scale * 1.8);
+    f.mesh.visible = true;
+    f.mat.opacity = 0.95;
+    f.life = 0.05; f.max = 0.05;
     for (let i = 0; i < 4; i++) {
-      const v = dir.clone().multiplyScalar(rand(3, 7)).add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)));
-      this.spawnParticle(pos.clone(), v, new THREE.Color(1, 0.78, 0.42), rand(0.02, 0.05), rand(0.05, 0.14));
+      const v = this._tmpV1.copy(dir).multiplyScalar(rand(3, 7))
+        .add(this._tmpV2.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)));
+      this.spawnParticle(pos, v, this._flashCol, rand(0.02, 0.05), rand(0.05, 0.14));
     }
     this.lightBurst(pos, 0xffc070, 3.5, 0.05);
   }
@@ -1632,18 +1785,16 @@ class Effects {
   explosion(pos, radius) {
     const n = 26;
     for (let i = 0; i < n; i++) {
-      const v = new THREE.Vector3(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).normalize().multiplyScalar(rand(3, 13));
-      this.spawnParticle(pos.clone(), v, new THREE.Color(1, rand(0.45, 0.85), 0.2), rand(0.06, 0.2), rand(0.3, 0.8));
+      const v = this._tmpV1.set(rand(-1, 1), rand(-0.2, 1), rand(-1, 1)).normalize().multiplyScalar(rand(3, 13));
+      this.spawnParticle(pos, v, this._fireCol, rand(0.06, 0.2), rand(0.3, 0.8));
     }
     this.lightBurst(pos, 0xffa040, 30, 0.4);
-    const sphere = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
+    const sphere = new THREE.Mesh(this._explGeo, this._explMat);
+    sphere.material = this._explMat.clone();
     sphere.position.copy(pos);
     this.scene.add(sphere);
     this.items.push({
-      obj: sphere, life: 0.45, max: 0.45, geo: sphere.geometry,
+      obj: sphere, life: 0.45, max: 0.45, geo: null,
       update: (o, k) => {
         o.scale.setScalar(0.4 + k * radius * 0.75);
         o.material.opacity = 0.7 * (1 - k);
@@ -1651,16 +1802,16 @@ class Effects {
     });
     for (let i = 0; i < 12; i++) {
       const ang = Math.random() * Math.PI * 2;
-      this.dust(new THREE.Vector3(pos.x + Math.cos(ang) * rand(0.5, 3), 0.1, pos.z + Math.sin(ang) * rand(0.5, 3)), 2, 2.2);
+      this.dust(this._tmpV2.set(pos.x + Math.cos(ang) * rand(0.5, 3), 0.1, pos.z + Math.sin(ang) * rand(0.5, 3)), 2, 2.2);
     }
   }
 
   flash(pos) {
     this.lightBurst(pos, 0xffffff, 40, 0.25);
-    const s = new THREE.Mesh(new THREE.SphereGeometry(0.4, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 }));
+    const s = new THREE.Mesh(this._flashBallGeo, this._flashBallMat.clone());
     s.position.copy(pos);
     this.scene.add(s);
-    this.items.push({ obj: s, life: 0.2, max: 0.2, geo: s.geometry, update: (o, k) => { o.material.opacity = 1 - k; o.scale.setScalar(1 + k * 6); } });
+    this.items.push({ obj: s, life: 0.2, max: 0.2, geo: null, update: (o, k) => { o.material.opacity = 1 - k; o.scale.setScalar(1 + k * 6); } });
   }
 
   smokeBlob(pos, radius, duration) {
@@ -1734,10 +1885,21 @@ class Effects {
   }
 
   lightBurst(pos, color, intensity, life) {
-    const l = new THREE.PointLight(color, intensity, 14, 2);
-    l.position.copy(pos);
-    this.scene.add(l);
-    this.items.push({ obj: l, life, max: life, light: true, base: intensity });
+    // Переиспользуем пул: никаких new THREE.PointLight в кадре.
+    let slot = null;
+    for (const s of this.pointLights) {
+      if (s.life <= 0) { slot = s; break; }
+    }
+    if (!slot) {
+      // все заняты — забираем самый старый
+      slot = this.pointLights[this._burstIdx % this.pointLights.length];
+      this._burstIdx++;
+    }
+    slot.light.position.copy(pos);
+    slot.light.color.setHex(color);
+    slot.light.intensity = intensity;
+    slot.base = intensity;
+    slot.life = life; slot.max = life;
   }
 
   update(dt) {
@@ -1765,9 +1927,10 @@ class Effects {
       const it = this.items[i];
       it.life -= dt;
       const k = 1 - Math.max(0, it.life / it.max);
-      if (it.light) it.obj.intensity = it.base * (1 - k) * (1 - k);
-      else if (it.obj.material) {
-        if (it.obj.material.opacity !== undefined) it.obj.material.opacity = (1 - k) * (it.obj.material.userData?.baseOpacity ?? 0.9);
+      if (it.obj.material) {
+        if (it.obj.material.opacity !== undefined && !it.update) {
+          it.obj.material.opacity = (1 - k) * (it.obj.material.userData?.baseOpacity ?? 0.9);
+        }
       }
       if (it.update) it.update(it.obj, k);
       if (it.life <= 0) {
@@ -1775,6 +1938,32 @@ class Effects {
         if (it.geo) it.geo.dispose();
         if (it.obj.material) it.obj.material.dispose?.();
         this.items.splice(i, 1);
+      }
+    }
+    // пул света
+    for (const s of this.pointLights) {
+      if (s.life > 0) {
+        s.life -= dt;
+        const k = 1 - Math.max(0, s.life / s.max);
+        s.light.intensity = s.base * (1 - k) * (1 - k);
+        if (s.life <= 0) { s.light.intensity = 0; s.light.position.set(0, -100, 0); }
+      }
+    }
+    // пул трассеров
+    for (const t of this.tracerPool) {
+      if (t.life > 0) {
+        t.life -= dt;
+        const k = Math.max(0, t.life / t.max);
+        t.mat.opacity = 0.75 * t.alpha * k;
+        if (t.life <= 0) { t.line.visible = false; t.mat.opacity = 0; }
+      }
+    }
+    // пул вспышек
+    for (const f of this.flashPool) {
+      if (f.life > 0) {
+        f.life -= dt;
+        f.mat.opacity = Math.max(0, f.life / f.max) * 0.95;
+        if (f.life <= 0) { f.mesh.visible = false; f.mat.opacity = 0; }
       }
     }
     // дым и огонь
