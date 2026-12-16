@@ -1026,7 +1026,7 @@ export class Game {
 
     const muzzle = p.muzzleWorld();
     if (p === this.player) {
-      this.audio.seed();
+      this.audio.seed(1, w);
       this.cameraShake = Math.min(0.5, (this.cameraShake || 0) + (w.kick || 1) * 0.045);
       this.effects.muzzleFlash(muzzle, dir, w.slot === 'primary' ? 1.2 : 0.8);
     } else if (this._hearable(eye)) {
@@ -1034,7 +1034,7 @@ export class Game {
       const d = eye.distanceTo(this.player.eye);
       let vol = Math.max(0.12, 1 - d / 40);
       if (!this.map.grid.lineOfSight(eye.x, eye.z, this.player.pos.x, this.player.pos.z)) vol *= 0.45;
-      this.audio.seed(vol);
+      this.audio.seed(vol, w);
     }
     // трассер
     this._tmpA.copy(muzzle).addScaledVector(dir, 1.2);
@@ -1087,7 +1087,7 @@ export class Game {
         if (fromBack) this.onEvent({ type: 'backstab' });
       }
     }
-    if (p === this.player) this.audio.switchWeapon();
+    if (p === this.player) this.audio.slash();
     this._tmpA.copy(eye).addScaledVector(dir, 1.0);
     this.effects.tracer(eye, this._tmpA, 0.05, 0.4);
   }

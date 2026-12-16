@@ -76,11 +76,24 @@ export class AudioFX {
   }
 
   // ---------- выстрелы ----------
-  // vol — затухание по расстоянию/стене (0..1)
-  seed(vol = 1) {
+  // vol — затухание по расстоянию/стене (0..1), w — оружие для профиля звука
+  seed(vol = 1, w = null) {
     if (vol <= 0.02) return;
-    this._noiseHit({ dur: 0.07, peak: 0.26 * vol, freq: 2600, q: 2.2, sweep: 900 });
-    this._tone({ type: 'square', f0: 480, f1: 160, dur: 0.06, peak: 0.08 * vol });
+    const slot = w && w.slot;
+    const heavy = slot === 'primary' && w.caliber === 'heavy';
+    if (slot === 'secondary' || slot === 'primary') {
+      const loud = slot === 'primary' ? 1 : 0.72;
+      const pitch = slot === 'primary' ? 2400 : 3200;
+      this._noiseHit({ dur: 0.075, peak: 0.3 * vol * loud, freq: pitch, q: 2.0, sweep: slot === 'primary' ? 700 : 1200 });
+      this._tone({ type: 'square', f0: slot === 'primary' ? 420 : 620, f1: slot === 'primary' ? 130 : 240, dur: 0.07, peak: 0.09 * vol * loud });
+      if (slot === 'primary') {
+        // низкий «бум» корпуса
+        this._tone({ type: 'sine', f0: 150, f1: 60, dur: 0.12, peak: 0.12 * vol });
+      }
+      return;
+    }
+    // нож/прочее — тихий свист
+    this._noiseHit({ dur: 0.06, peak: 0.16 * vol, freq: 1800, q: 1.4, sweep: 700 });
   }
 
   goo() {
@@ -102,6 +115,12 @@ export class AudioFX {
   // ---------- попадания ----------
   hit() {
     this._tone({ type: 'square', f0: 900, f1: 520, dur: 0.045, peak: 0.12 });
+  }
+
+  // нож: короткий свист и шлепок
+  slash() {
+    this._noiseHit({ dur: 0.09, peak: 0.2, freq: 3200, q: 1.6, sweep: 900 });
+    this._tone({ type: 'triangle', f0: 700, f1: 320, dur: 0.08, peak: 0.08 });
   }
 
   splat() {
