@@ -446,12 +446,12 @@ export class BotAI {
     let strafe = 0;
     if (this._stuckStrafe > 0) { this._stuckStrafe -= dt; strafe = this._stuckDir; }
 
-    // преобразуем в локальные оси
+    // поворачиваемся в сторону движения, ПОТОМ считаем локальные оси:
+    // иначе один кадр (а при медленном довороте — много кадров) бот идёт спиной
+    this._faceDir(wx, wz, dt, 0.9);
     const yaw = p.input.yaw;
     const fwd = { x: -Math.sin(yaw), z: -Math.cos(yaw) };
     const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
-    // поворачиваемся в сторону движения
-    this._faceDir(wx, wz, dt, 0.9);
     p.input.forward = clamp(wx * fwd.x + wz * fwd.z, -1, 1);
     p.input.right = clamp(wx * right.x + wz * right.z, -1, 1) + strafe;
     p.input.walk = false;
@@ -580,9 +580,30 @@ export class BotAI {
       this.strafe *= Math.random() < 0.35 ? -1 : 1;
     }
     // В бою не бежим вперёд во время стрельбы — разброс съедает точность.
-    // Подходим только когда цель ещё далеко, иначе стоим и стреляем.
+    // Прогресс боя: если долго стреляем по одной цели и она не умирает и не
+    // приближается — бросаем бесполезную перестрелку и идём по задаче.
+    // Иначе два бота на разных концах карты могут стоять и палить друг в
+    // друга весь раунд (наблюдалось: 63 м, огонь без попаданий).
+    if (this._fightTarget !== t) {
+      this._fightTarget = t;
+      this._fightT = 0;
+      this._fightD0 = d;
+    }
+    this._fightT += dt;
+    const noProgress = this._fightT > 5 && d > 14 && d > this._fightD0 - 2;
+    if (noProgress) {
+      this.target = null;
+      this._fightTarget = null;
+      this._fightT = 0;
+      // сразу уходим в задачу на этом кадре
+      this._objective(dt);
+      return;
+    }
+
+    // Двигаемся вперёд, пока цель далеко: стоять и палить с 30+ метров
+    // бесполезно — разброс съедает всё, а раунд идёт.
     let forward = 0;
-    if (!p.input.fire && d > 25) forward = 0.9;
+    if (d > 14) forward = 0.9;
     // носитель бомбы не должен вязнуть в перестрелке — ему важнее дойти до точки
     if (p.f.hasBomb && d > 12) forward = 0.9;
     p.input.forward = forward;
