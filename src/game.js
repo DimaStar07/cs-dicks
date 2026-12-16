@@ -1002,7 +1002,11 @@ export class Game {
       this.cameraShake = Math.min(0.5, (this.cameraShake || 0) + (w.kick || 1) * 0.045);
       this.effects.muzzleFlash(muzzle, dir, w.slot === 'primary' ? 1.2 : 0.8);
     } else if (this._hearable(eye)) {
-      this.audio.seed();
+      // громкость падает с расстоянием, ослабление сквозь стену
+      const d = eye.distanceTo(this.player.eye);
+      let vol = Math.max(0.12, 1 - d / 40);
+      if (!this.map.grid.lineOfSight(eye.x, eye.z, this.player.pos.x, this.player.pos.z)) vol *= 0.45;
+      this.audio.seed(vol);
     }
     // трассер
     this._tmpA.copy(muzzle).addScaledVector(dir, 1.2);
@@ -1222,7 +1226,7 @@ export class Game {
     target.f.die(impulse, target.input.yaw);
     target.roundDead = true;
     if (attacker) attacker.f.kills++;
-    target.f.deaths++;
+    // deaths++ делает FighterPawn.die() — здесь не дублируем
     // общий киллфид: видят все убийства, не только свои
     const wAll = WEAPONS[weaponKey];
     this.onEvent({

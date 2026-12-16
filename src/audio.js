@@ -76,9 +76,11 @@ export class AudioFX {
   }
 
   // ---------- выстрелы ----------
-  seed() {
-    this._noiseHit({ dur: 0.07, peak: 0.26, freq: 2600, q: 2.2, sweep: 900 });
-    this._tone({ type: 'square', f0: 480, f1: 160, dur: 0.06, peak: 0.08 });
+  // vol — затухание по расстоянию/стене (0..1)
+  seed(vol = 1) {
+    if (vol <= 0.02) return;
+    this._noiseHit({ dur: 0.07, peak: 0.26 * vol, freq: 2600, q: 2.2, sweep: 900 });
+    this._tone({ type: 'square', f0: 480, f1: 160, dur: 0.06, peak: 0.08 * vol });
   }
 
   goo() {

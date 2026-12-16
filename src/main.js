@@ -150,7 +150,15 @@ function handleEvent(e) {
       $('end-title').className = 'end-title ' + (won ? 'win' : 'lose');
       $('end-score').textContent = `${e.scoreT} : ${e.scoreCT}`;
       const K = 13;
-      $('end-detail').textContent = `${game.mapDef.name} · ${e.scoreT >= K ? 'ТЕРРОРИСТЫ' : 'СПЕЦНАЗ'} ВЗЯЛИ МАТЧ`;
+      $('end-detail').textContent = `${game.mapDef.name} · ${e.winner === 't' ? 'ТЕРРОРИСТЫ' : 'СПЕЦНАЗ'} ВЗЯЛИ МАТЧ`;
+      // итоговая статистика игрока
+      const st = $('end-stats');
+      if (st && game.player) {
+        const me = game.player;
+        const kd = me.f.deaths ? (me.f.kills / me.f.deaths).toFixed(2) : me.f.kills.toFixed(2);
+        st.innerHTML = `<span>УБИЙСТВА <b>${me.f.kills}</b></span><span>СМЕРТИ <b>${me.f.deaths}</b></span><span>K/D <b>${kd}</b></span>` +
+          `<span>${e.reason === 'счёт' ? '' : escapeHtml(e.reason || '')}</span>`;
+      }
       $('hud').classList.remove('show');
       showScreen('end');
       break;
