@@ -459,7 +459,7 @@ export function buildMap(scene, renderer, def) {
   const woodMat = paintedMaterial({ seed: 7, base: [0.26, 0.19, 0.13], size: 256 });
   const metalMat = metalMaterial({ seed: 21, repeat: [1, 1] });
   const crateMat = new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.85, metalness: 0.03 });
-  const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.42), roughness: 0.8, metalness: 0.05 });
+  const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.62), roughness: 0.8, metalness: 0.05, color: 0xb0a898 });
 
   // ----- пол -----
   const floorGeo = new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2);

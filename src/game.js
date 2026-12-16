@@ -1569,9 +1569,9 @@ export class Game {
     this._lastYaw = view.input.yaw;
     const bob = Math.sin(view.footPhase * 1.4) * Math.min(0.02, sp * 0.006);
 
-    this.viewGroup.position.set(0.26 + this._vmSway.x * 0.2, -0.26 + bob, -0.50);
-    this.viewGroup.rotation.set(0.05, 0.13, 0.04);
-    this.viewGroup.scale.setScalar(0.55);
+    this.viewGroup.position.set(0.20 + this._vmSway.x * 0.2, -0.19 + bob, -0.55);
+    this.viewGroup.rotation.set(0.02, 0.06, 0.03);
+    this.viewGroup.scale.setScalar(0.50);
     this._vmKick = Math.max(0, (this._vmKick || 0) - dt * 7);
     this.viewGroup.position.z += this._vmKick * (w.kick || 1) * 0.035;
     this.viewGroup.rotation.x = -this._vmKick * 0.07;

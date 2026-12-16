@@ -444,6 +444,21 @@ export function buildViewModel(key) {
   shaft.rotation.x = Math.PI / 2;
   shaft.position.z = -L / 2 - 0.06;
   g.add(shaft);
+  // металлические кольца-«хомуты» по стволу — читается как оружие, а не труба
+  const ringCount = W.slot === 'primary' ? 4 : 2;
+  for (let i = 0; i < ringCount; i++) {
+    const rr = new THREE.Mesh(new THREE.TorusGeometry(R * (1.02 - i * 0.03), R * 0.09, 6, 18), i % 2 ? metalLight : metal);
+    rr.rotation.y = Math.PI / 2;
+    rr.position.z = -0.14 - i * (L * 0.2);
+    g.add(rr);
+  }
+  // прицельная планка и мушка
+  const sightBase = new THREE.Mesh(new THREE.BoxGeometry(R * 0.5, R * 0.5, L * 0.3), metal);
+  sightBase.position.set(0, R * 1.25, -L * 0.32);
+  g.add(sightBase);
+  const frontSight = new THREE.Mesh(new THREE.BoxGeometry(R * 0.28, R * 0.75, R * 0.28), metalLight);
+  frontSight.position.set(0, R * 1.7, -L * 0.86);
+  g.add(frontSight);
   // головка
   const glans = new THREE.Mesh(new THREE.SphereGeometry(R * 1.5, 18, 14), skin);
   glans.scale.set(1, 1, 0.92);
