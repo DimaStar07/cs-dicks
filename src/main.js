@@ -603,10 +603,8 @@ $('buy-cols').addEventListener('click', (e) => {
   if (!btn) return;
   e.preventDefault();
   e.stopPropagation();
-  if (btn.classList.contains('disabled') && !btn.classList.contains('owned')) {
-    game.audio.switchWeapon();
-    return;
-  }
+  // Не блокируем по CSS-классу: он может быть устаревшим между тиками HUD.
+  // Реальную проверку денег/команды делает doBuy().
   doBuy(btn.dataset.buy, 0);
 });
 
