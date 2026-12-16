@@ -201,6 +201,7 @@ class FighterPawn {
 
   _switchTo(key) {
     if (this.weaponKey === key) return;
+    this.grenadePending = null;
     this.weaponKey = key;
     this.reloading = 0;
     this.switchCd = 0.32;
@@ -822,11 +823,21 @@ export class Game {
         p.plantProgress = Math.max(0, p.plantProgress - dt * 2);
       }
     }
-    if (this.input.pendingGrenade && !this.input.mouseDown) {
-      if (p.grenades[this.input.pendingGrenade] > 0) {
-        this.throwGrenade(p, this.input.pendingGrenade);
-      }
+    // Граната: выбрал слот — держишь в руке, бросок по ЛКМ (как в CS)
+    if (p.grenadePending && !p.grenades[p.grenadePending]) p.grenadePending = null;
+    if (this.input.pendingGrenade) {
+      if (p.grenades[this.input.pendingGrenade] > 0) p.grenadePending = this.input.pendingGrenade;
       this.input.pendingGrenade = null;
+    }
+    if (p.grenadePending) {
+      const down = !!this.input.mouseDown;
+      if (down && !this._firePrevGrenade) {
+        this.throwGrenade(p, p.grenadePending);
+        if (!p.grenades[p.grenadePending]) p.grenadePending = null;
+      }
+      this._firePrevGrenade = down;
+    } else {
+      this._firePrevGrenade = false;
     }
   }
 
@@ -991,7 +1002,7 @@ export class Game {
       p._altPrev = p.input.alt;
     } else p.scoped = 0;
 
-    if (!p.input.fire || p.switchCd > 0) return;
+    if (!p.input.fire || p.switchCd > 0 || p.grenadePending) return;
     const w = p.weapon;
     if (w.slot === 'grenade') { /* гранаты метаются по кнопке */ }
     if (w.mag) {
