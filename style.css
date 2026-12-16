@@ -318,8 +318,19 @@ html, body {
 }
 .hitmark::before { left: 50%; top: 0; width: 2px; height: 26px; margin-left: -1px; }
 .hitmark::after { top: 50%; left: 0; height: 2px; width: 26px; margin-top: -1px; }
-.hitmark.on { opacity: .9; }
-.hitmark.kill::before, .hitmark.kill::after { background: var(--red); }
+.hitmark.on { opacity: .9; }.hitmark.kill::before, .hitmark.kill::after { background: var(--red); }
+
+.dmg-popup {
+  position: absolute; left: 50%; top: calc(50% + 26px);
+  transform: translate(-50%, -50%);
+  font-size: 15px; font-weight: 800; letter-spacing: .5px;
+  color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.9);
+  opacity: 0; transition: opacity .12s;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.dmg-popup.on { opacity: 1; }
+.dmg-popup.head { color: #ffd76a; font-size: 18px; }
 
 .hud-bottom {
   position: absolute; left: 0; right: 0; bottom: 0;

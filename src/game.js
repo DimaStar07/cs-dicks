@@ -834,39 +834,58 @@ export class Game {
     // коллизии со стенами и пропсами
     this.map.grid.collide(f.pos, f.radius);
     for (const c of this.map.colliders) {
+      if (c.h == null) continue;
       const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
       const hx = c.hw + f.radius, hz = c.hd + f.radius;
       if (Math.abs(dx) < hx && Math.abs(dz) < hz) {
-        // можно запрыгнуть на низкий ящик
-        if (f.pos.y + 0.01 < (c.h || c.step || 1.2) - 0.35 && f.vel.y <= 0.2) {
-          if (Math.abs(dx) / hx > Math.abs(dz) / hz) {
-            f.pos.x = c.x + Math.sign(dx || 0.001) * hx;
-            f.vel.x = 0;
-          } else {
-            f.pos.z = c.z + Math.sign(dz || 0.001) * hz;
-            f.vel.z = 0;
-          }
-        } else if (f.pos.y < (c.h || c.step || 1.2)) {
-          if (Math.abs(dx) / hx > Math.abs(dz) / hz) {
-            f.pos.x = c.x + Math.sign(dx || 0.001) * hx;
-            f.vel.x = 0;
-          } else {
-            f.pos.z = c.z + Math.sign(dz || 0.001) * hz;
-            f.vel.z = 0;
-          }
+        // если паун уже стоит на крышке пропса — не выталкиваем
+        if (f.pos.y >= c.h - 0.06) continue;
+        // низкий уступ (до 0.6 м) — просто шагаем наверх, без прыжка
+        if (c.h <= 0.6 && f.vel.y <= 0.5) {
+          f.pos.y = c.h;
+          f.vel.y = 0;
+          f.onGround = true;
+          continue;
+        }
+        if (Math.abs(dx) / hx > Math.abs(dz) / hz) {
+          f.pos.x = c.x + Math.sign(dx || 0.001) * hx;
+          f.vel.x = 0;
+        } else {
+          f.pos.z = c.z + Math.sign(dz || 0.001) * hz;
+          f.vel.z = 0;
         }
       }
     }
 
-    // пол/приземление
-    if (f.pos.y <= 0) {
+    // пол/приземление + приземление на пропсы (ящики, платформы)
+    let groundY = 0;
+    for (const c of this.map.colliders) {
+      if (c.h == null) continue;
+      const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
+      if (Math.abs(dx) < c.hw + f.radius * 0.5 && Math.abs(dz) < c.hd + f.radius * 0.5) {
+        if (f.pos.y >= c.h - 0.06 && c.h > groundY) groundY = c.h;
+      }
+    }
+    if (f.pos.y <= groundY) {
       if (!f.onGround && f.vel.y < -4) {
         if (!p.isBot) this.audio.land();
-        this.effects.dust(f.pos.clone().setY(0.05), 4);
+        this.effects.dust(f.pos.clone().setY(groundY + 0.05), 4);
       }
-      f.pos.y = 0;
+      f.pos.y = groundY;
       f.vel.y = 0;
       f.onGround = true;
+    } else {
+      f.onGround = false;
+    }
+    // ступенька: низкие уступы до 0.5 м проходятся без прыжка
+    for (const c of this.map.colliders) {
+      if (c.h == null || c.h > 0.55) continue;
+      const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
+      const hx = c.hw + f.radius, hz = c.hd + f.radius;
+      if (Math.abs(dx) < hx && Math.abs(dz) < hz && f.pos.y < c.h - 0.06 && f.pos.y > c.h - 0.55) {
+        f.pos.y = c.h;
+        f.onGround = true;
+      }
     }
     // присед
     const wantCrouch = p.input.crouch ? 1 : 0;

@@ -66,24 +66,38 @@ const dust2 = {
     { t: 'crate', x: 9.5, z: -37, s: 1.6 },
     { t: 'barrel', x: 27, z: -27 },
     { t: 'barrel', x: 12.4, z: -24.5 },
+    // A site: платформа и укрытия (настоящая структура точки)
+    { t: 'platform', x: 21, z: -38, w: 5, d: 3, h: 0.55 },
+    { t: 'wall', x: 12, z: -27, w: 4.5, d: 0.8, h: 1.7 },
+    { t: 'wall', x: 27.5, z: -33, w: 0.8, d: 4, h: 1.7 },
+    { t: 'window', x: 28, z: -22, w: 3.4, sill: 1.1, top: 2.5 },
     // long doors
     { t: 'crate', x: 26, z: 6, s: 1.5 },
     { t: 'crate', x: 33.4, z: 2, s: 1.6 },
+    { t: 'door', x: 29, z: -6, w: 3.0, rot: 0 },
+    { t: 'wall', x: 33, z: -12, w: 0.8, d: 5, h: 1.8 },
     // mid
     { t: 'crate', x: -3, z: 4, s: 1.4 },
     { t: 'crate', x: 3.4, z: -14, s: 1.5 },
     { t: 'barrel', x: -5, z: 12 },
+    { t: 'wall', x: 0, z: 14, w: 5, d: 0.8, h: 1.6 },
+    { t: 'door', x: 0, z: -2, w: 3.2, rot: 0 },
     // B site
     { t: 'crate', x: -34, z: -26, s: 1.8 },
     { t: 'crate', x: -34, z: -24, s: 1.6, y: 1.8 },
     { t: 'crate', x: -20, z: -30, s: 1.6 },
     { t: 'barrel', x: -18, z: -16 },
     { t: 'barrel', x: -38, z: -18 },
+    { t: 'platform', x: -30, z: -32, w: 4.5, d: 3, h: 0.55 },
+    { t: 'wall', x: -24, z: -18, w: 4, d: 0.8, h: 1.7 },
+    { t: 'window', x: -40, z: -26, w: 3.2, sill: 1.0, top: 2.4 },
     // T spawn
     { t: 'crate', x: 22, z: 42, s: 1.6 },
     { t: 'crate', x: -2, z: 40, s: 1.5 },
+    { t: 'platform', x: 8, z: 40, w: 4, d: 4, h: 0.55 },
     // CT spawn
     { t: 'crate', x: -22, z: -34, s: 1.6 },
+    { t: 'door', x: -8, z: -30, w: 3.0, rot: 0 },
   ],
   signs: [
     { text: 'A', x: 20, z: -30 },
@@ -138,16 +152,24 @@ const anubis = {
     { t: 'column', x: 16, z: -26 },
     { t: 'column', x: 30, z: -36 },
     { t: 'barrel', x: 34, z: -30 },
+    { t: 'platform', x: 27, z: -36, w: 4, d: 3.4, h: 0.55 },
+    { t: 'wall', x: 18, z: -20, w: 4.5, d: 0.8, h: 1.7 },
+    { t: 'window', x: 35, z: -24, w: 3.2, sill: 1.1, top: 2.5 },
     { t: 'crate', x: -18, z: -28, s: 1.8 },
     { t: 'crate', x: -18, z: -26, s: 1.6, y: 1.8 },
     { t: 'crate', x: -34, z: -30, s: 1.7 },
     { t: 'column', x: -30, z: -18 },
     { t: 'column', x: -14, z: -32 },
     { t: 'barrel', x: -20, z: -14 },
+    { t: 'platform', x: -26, z: -30, w: 4, d: 3.2, h: 0.55 },
+    { t: 'door', x: -22, z: -12, w: 3.0, rot: 0 },
+    { t: 'wall', x: -38, z: -22, w: 0.8, d: 4.5, h: 1.8 },
     { t: 'crate', x: 2, z: 10, s: 1.5 },
     { t: 'crate', x: -4, z: -12, s: 1.4 },
+    { t: 'door', x: 0, z: -2, w: 3.2, rot: 0 },
     { t: 'crate', x: 10, z: 32, s: 1.6 },
     { t: 'crate', x: -10, z: 32, s: 1.5 },
+    { t: 'window', x: 0, z: 26, w: 3.4, sill: 1.1, top: 2.5 },
   ],
   signs: [
     { text: 'A', x: 24, z: -30 },
@@ -523,6 +545,53 @@ export function buildMap(scene, renderer, def) {
       cap.position.y = 3.95; cap.castShadow = true;
       g.add(cap);
       colliders.push({ x: p.x, z: p.z, hw: 0.8, hd: 0.8, h: 4.1 });
+    } else if (p.t === 'platform') {
+      // невысокая платформа: можно запрыгнуть, даёт высоту и укрытие
+      const w = p.w || 3, d = p.d || 3, h = p.h || 0.55;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stoneMat);
+      mesh.position.y = h / 2;
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      g.add(mesh);
+      colliders.push({ x: p.x, z: p.z, hw: w / 2, hd: d / 2, h });
+    } else if (p.t === 'wall') {
+      // стена-укрытие внутри площадки (не путать с границей карты)
+      const w = p.w || 4, d = p.d || 0.8, h = p.h || 1.6;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+      mesh.position.y = h / 2;
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      g.add(mesh);
+      colliders.push({ x: p.x, z: p.z, hw: w / 2, hd: d / 2, h });
+    } else if (p.t === 'door') {
+      // дверная рама: две стойки и перекладина, проход свободен
+      const w = p.w || 2.6, h = p.h || 2.4;
+      const postGeo = new THREE.BoxGeometry(0.28, h, 0.4);
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(postGeo, stoneMat);
+        post.position.set(side * (w / 2 - 0.14), h / 2, 0);
+        post.castShadow = true; post.receiveShadow = true;
+        g.add(post);
+        colliders.push({ x: p.x + side * (w / 2 - 0.14) * Math.cos(p.rot || 0), z: p.z - side * (w / 2 - 0.14) * Math.sin(p.rot || 0), hw: 0.16, hd: 0.22, h });
+      }
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(w, 0.34, 0.4), stoneMat);
+      lintel.position.y = h - 0.17;
+      lintel.castShadow = true;
+      g.add(lintel);
+    } else if (p.t === 'window') {
+      // окно: глухая стена снизу и сверху, щель посередине простреливается
+      const w = p.w || 3.2, h = p.h || 4.2, sill = p.sill || 1.1, top = p.top || 2.5;
+      const lowH = sill;
+      const low = new THREE.Mesh(new THREE.BoxGeometry(w, lowH, 0.5), wallMat);
+      low.position.y = lowH / 2;
+      low.castShadow = true; low.receiveShadow = true;
+      g.add(low);
+      const highH = h - top;
+      if (highH > 0.05) {
+        const high = new THREE.Mesh(new THREE.BoxGeometry(w, highH, 0.5), wallMat);
+        high.position.y = top + highH / 2;
+        high.castShadow = true; high.receiveShadow = true;
+        g.add(high);
+      }
+      colliders.push({ x: p.x, z: p.z, hw: w / 2, hd: 0.25, h: lowH });
     }
     root.add(g);
     props.push(g);

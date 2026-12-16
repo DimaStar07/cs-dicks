@@ -165,6 +165,12 @@ function handleEvent(e) {
     case 'hitmark':
       flashHitmark(false);
       break;
+    case 'damage':
+      showDamageInfo(e);
+      break;
+    case 'backstab':
+      showDamageInfo({ zone: 'backstab', dmg: 0 });
+      break;
     case 'lock':
       $('lock-hint').classList.toggle('hidden', e.locked);
       break;
@@ -413,6 +419,18 @@ function flashHitmark(kill) {
   h.classList.add('on');
   clearTimeout(h._t);
   h._t = setTimeout(() => h.classList.remove('on'), 120);
+}
+
+// Всплывающая цифра урона у прицела: голова — жёлтым, тело — белым.
+function showDamageInfo(e) {
+  if (!e || !e.dmg) return;
+  const el = $('dmg-popup');
+  if (!el) return;
+  const head = e.zone === 'head' || e.head;
+  el.textContent = (head ? '✚ ' : '') + e.dmg;
+  el.className = 'dmg-popup on' + (head ? ' head' : '');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.className = 'dmg-popup'; }, 420);
 }
 
 function showCenter(text, sub, good, dur = 2.2) {
