@@ -54,8 +54,9 @@ const dust2 = {
     { key: 'B', name: 'B', x: -28, z: -22, r: 7.5 },
   ],
   spawns: {
-    t: { x: 14, z: 38, yaw: Math.PI },
-    ct: { x: -14, z: -38, yaw: 0 },
+    // yaw 0 смотрит в -Z (в центр карты с юга), yaw π — в +Z (с севера)
+    t: { x: 14, z: 38, yaw: 0 },
+    ct: { x: -14, z: -38, yaw: Math.PI },
   },
   props: [
     // A site: ящики, платформа
@@ -216,8 +217,8 @@ const anubis = {
     { key: 'B', name: 'B', x: -26, z: -24, r: 8 },
   ],
   spawns: {
-    t: { x: 0, z: 38, yaw: Math.PI },
-    ct: { x: 0, z: -40, yaw: 0 },
+    t: { x: 0, z: 38, yaw: 0 },
+    ct: { x: 0, z: -40, yaw: Math.PI },
   },
   props: [
     { t: 'crate', x: 20, z: -34, s: 1.8 },

@@ -130,6 +130,11 @@ function handleEvent(e) {
     case 'live':
       hideCenter();
       updateBuyVisibility(false);
+      // после автозакрытия закупки на старте раунда мышь не захвачена —
+      // просим захват (сработает только по жесту, иначе подсказка «кликни»)
+      if (game.mode === 'playing' && !game.input.locked && !document.pointerLockElement) {
+        game.requestLock();
+      }
       break;
     case 'roundEnd': {
       const won = (e.winner === 't' && game.match.team === 't') || (e.winner === 'ct' && game.match.team === 'ct');
@@ -168,6 +173,7 @@ function handleEvent(e) {
       break;
     case 'kill':
       flashHitmark(true);
+      showKillToast(e.head ? 'УБИТ · В ГОЛОВУ' : 'УБИТ', e.name || '');
       break;
     case 'killAny':
       addKillfeed(e.killer, e.weapon, e.head, e.killerIsPlayer, e.victim);
@@ -186,6 +192,9 @@ function handleEvent(e) {
       break;
     case 'backstab':
       showDamageInfo({ zone: 'backstab', dmg: 0 });
+      break;
+    case 'shot':
+      flashShot(e);
       break;
     case 'lock':
       $('lock-hint').classList.toggle('hidden', e.locked);
@@ -426,6 +435,43 @@ function drawMinimap(s) {
   }
 }
 
+// Короткая вспышка-подсветка кадра при выстреле (как отдача/вспышка в CS):
+// без неё выстрел от первого лица визуально почти не ощущается.
+function flashShot(e) {
+  const el = ensureShotFlash();
+  const kick = Math.min(2.5, e.kick || 1);
+  el.style.opacity = Math.min(0.55, 0.14 + kick * 0.12);
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.opacity = 0; }, 45);
+  // лёгкий толчок прицела
+  const ch = $('crosshair');
+  if (ch) {
+    ch.classList.remove('kick');
+    void ch.offsetWidth;
+    ch.classList.add('kick');
+  }
+}
+// Крупное подтверждение убийства по центру экрана.
+function showKillToast(text, sub) {
+  const el = $('kill-toast');
+  if (!el) return;
+  el.innerHTML = `${escapeHtml(text)}${sub ? `<span>${escapeHtml(sub)}</span>` : ''}`;
+  el.classList.remove('on');
+  void el.offsetWidth;
+  el.classList.add('on');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('on'), 1100);
+}
+function ensureShotFlash() {
+  let el = document.getElementById('shot-flash');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'shot-flash';
+    $('app').appendChild(el);
+  }
+  return el;
+}
+
 function ensureFlash() {  let el = document.getElementById('flash-overlay');
   if (!el) {
     el = document.createElement('div');
@@ -478,9 +524,12 @@ function flashHitmark(kill, head) {
   const h = $('hitmark');
   h.classList.toggle('kill', kill);
   h.classList.toggle('head', !!head);
+  // перезапуск анимации (pop): снять класс, форсировать reflow, добавить снова
+  h.classList.remove('on');
+  void h.offsetWidth;
   h.classList.add('on');
   clearTimeout(h._t);
-  h._t = setTimeout(() => h.classList.remove('on'), head ? 200 : 120);
+  h._t = setTimeout(() => h.classList.remove('on'), kill ? 320 : head ? 280 : 200);
 }
 
 // Всплывающая цифра урона у прицела: голова — жёлтым, тело — белым.
@@ -489,10 +538,12 @@ function showDamageInfo(e) {
   const el = $('dmg-popup');
   if (!el) return;
   const head = e.zone === 'head' || e.head;
-  el.textContent = (head ? '✚ ' : '') + e.dmg;
+  el.textContent = (head ? 'В ГОЛОВУ  ' : '') + e.dmg;
+  el.className = 'dmg-popup';
+  void el.offsetWidth;
   el.className = 'dmg-popup on' + (head ? ' head' : '');
   clearTimeout(el._t);
-  el._t = setTimeout(() => { el.className = 'dmg-popup'; }, 420);
+  el._t = setTimeout(() => { el.className = 'dmg-popup'; }, 700);
 }
 
 function showCenter(text, sub, good, dur = 2.2) {

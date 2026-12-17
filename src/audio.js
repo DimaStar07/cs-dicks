@@ -178,8 +178,10 @@ export class AudioFX {
   }
 
   // ---------- попадания ----------
+  // сочный «шлёпок» по телу: низкий толчок + короткий щелчок (как в CS)
   hit() {
-    this._tone({ type: 'triangle', f0: 820, f1: 480, dur: 0.035, peak: 0.1 });
+    this._tone({ type: 'triangle', f0: 520, f1: 190, dur: 0.06, peak: 0.24 });
+    this._noiseHit({ dur: 0.05, peak: 0.18, freq: 1300, q: 1.2, sweep: 420, attack: 0.001 });
   }
 
   // нож: короткий свист и шлепок
@@ -188,15 +190,24 @@ export class AudioFX {
     this._tone({ type: 'triangle', f0: 640, f1: 300, dur: 0.07, peak: 0.07 });
   }
 
-  // попадание в голову: короткий звонкий «дзынь»
+  // попадание в голову: звонкий «дзынь» с хвостом
   headshot() {
-    this._tone({ type: 'sine', f0: 1750, f1: 1400, dur: 0.08, peak: 0.16 });
-    this._tone({ type: 'sine', f0: 2400, f1: 2000, dur: 0.06, peak: 0.09, delay: 0.02 });
+    this._tone({ type: 'sine', f0: 2100, f1: 1650, dur: 0.09, peak: 0.24 });
+    this._tone({ type: 'sine', f0: 2900, f1: 2400, dur: 0.07, peak: 0.13, delay: 0.02 });
+    this._noiseHit({ dur: 0.04, peak: 0.12, freq: 3600, q: 2.0, attack: 0.001 });
+  }
+
+  // пуля в стену: короткий сухой удар + рикошет-щелчок
+  impact() {
+    this._noiseHit({ dur: 0.045, peak: 0.16, freq: 2600, q: 2.2, sweep: 900, attack: 0.001 });
+    this._tone({ type: 'triangle', f0: 1300, f1: 420, dur: 0.04, peak: 0.07 });
   }
 
   splat() {
-    this._noiseHit({ dur: 0.16, peak: 0.22, freq: 1000, q: 0.5, type: 'lowpass', sweep: 160 });
-    this._tone({ type: 'sine', f0: 220, f1: 55, dur: 0.18, peak: 0.18 });
+    this._noiseHit({ dur: 0.18, peak: 0.26, freq: 1000, q: 0.5, type: 'lowpass', sweep: 160 });
+    this._tone({ type: 'sine', f0: 240, f1: 50, dur: 0.2, peak: 0.24 });
+    // короткий подтверждающий «блип» убийства
+    this._tone({ type: 'triangle', f0: 880, f1: 1320, dur: 0.12, peak: 0.14, delay: 0.02 });
   }
 
   hurt() {

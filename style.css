@@ -315,30 +315,61 @@ html, body {
 .crosshair i:nth-child(4) { transform: translateX(var(--spread)); }
 
 .hitmark {
-  position: absolute; left: 50%; top: 50%; width: 26px; height: 26px;
-  transform: translate(-50%, -50%) rotate(45deg);
-  opacity: 0; transition: opacity .12s;
-}
-.hitmark::before, .hitmark::after {
-  content: ''; position: absolute; background: #fff; box-shadow: 0 0 4px #000;
-}
-.hitmark::before { left: 50%; top: 0; width: 2px; height: 26px; margin-left: -1px; }
-.hitmark::after { top: 50%; left: 0; height: 2px; width: 26px; margin-top: -1px; }
-.hitmark.on { opacity: .9; }.hitmark.kill::before, .hitmark.kill::after { background: var(--red); }
-.hitmark.head::before, .hitmark.head::after { background: #ffd76a; box-shadow: 0 0 8px rgba(255,215,106,.9); }
-.hitmark.head { width: 34px; height: 34px; }
-
-.dmg-popup {
-  position: absolute; left: 50%; top: calc(50% + 26px);
-  transform: translate(-50%, -50%);
-  font-size: 15px; font-weight: 800; letter-spacing: .5px;
-  color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.9);
-  opacity: 0; transition: opacity .12s;
-  font-variant-numeric: tabular-nums;
+  position: absolute; left: 50%; top: 50%; width: 34px; height: 34px;
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.35);
+  opacity: 0; transition: opacity .08s, transform .08s;
   pointer-events: none;
 }
-.dmg-popup.on { opacity: 1; }
-.dmg-popup.head { color: #ffd76a; font-size: 18px; }
+.hitmark::before, .hitmark::after {
+  content: ''; position: absolute; background: #fff; box-shadow: 0 0 5px #000, 0 0 2px #000;
+  border-radius: 1px;
+}
+.hitmark::before { left: 50%; top: 0; width: 3px; height: 34px; margin-left: -1.5px; }
+.hitmark::after { top: 50%; left: 0; height: 3px; width: 34px; margin-top: -1.5px; }
+.hitmark.on { opacity: 1; transform: translate(-50%, -50%) rotate(45deg) scale(1); }
+.hitmark.kill::before, .hitmark.kill::after { background: #ff3b30; box-shadow: 0 0 10px rgba(255,59,48,.95), 0 0 3px #000; }
+.hitmark.head::before, .hitmark.head::after { background: #ffd76a; box-shadow: 0 0 12px rgba(255,215,106,1), 0 0 3px #000; }
+.hitmark.head { width: 40px; height: 40px; }
+.hitmark.head::before { height: 40px; width: 3px; }
+.hitmark.head::after { width: 40px; height: 3px; }
+.hitmark.kill { width: 44px; height: 44px; }
+.hitmark.kill::before { height: 44px; width: 3px; }
+.hitmark.kill::after { width: 44px; height: 3px; }
+
+.dmg-popup {
+  position: absolute; left: 50%; top: calc(50% + 40px);
+  transform: translate(-50%, -50%) translateY(8px);
+  font-size: 17px; font-weight: 800; letter-spacing: .5px;
+  color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.95), 0 0 3px #000;
+  opacity: 0; transition: opacity .12s, transform .16s;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none; white-space: nowrap;
+}
+.dmg-popup.on { opacity: 1; transform: translate(-50%, -50%) translateY(0); }
+.dmg-popup.head { color: #ffd76a; font-size: 20px; text-shadow: 0 2px 10px rgba(0,0,0,.95), 0 0 10px rgba(255,180,40,.7); }
+
+.kill-toast {
+  position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%) scale(.9);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  font-family: Bahnschrift, 'Segoe UI', sans-serif; font-size: 26px; font-weight: 800;
+  letter-spacing: 4px; color: #ff4a3c;
+  text-shadow: 0 3px 12px rgba(0,0,0,.9), 0 0 18px rgba(255,70,50,.65);
+  opacity: 0; transition: opacity .12s, transform .12s; pointer-events: none;
+}
+.kill-toast span { font-size: 12px; letter-spacing: 2px; color: #fff; text-shadow: 0 2px 6px #000; }
+.kill-toast.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
+/* вспышка выстрела от первого лица */
+#shot-flash {
+  position: absolute; inset: 0; pointer-events: none; z-index: 23; opacity: 0;
+  transition: opacity .08s ease-out;
+  background: radial-gradient(ellipse at 62% 70%, rgba(255,214,140,.55) 0%, rgba(255,170,70,.22) 22%, rgba(255,150,60,0) 55%);
+}
+.crosshair.kick { animation: chKick .12s ease-out; }
+@keyframes chKick {
+  0% { transform: translate(-50%, -50%) scale(1.25); }
+  100% { transform: translate(-50%, -50%) scale(1); }
+}
 
 .hud-bottom {
   position: absolute; left: 0; right: 0; bottom: 0;

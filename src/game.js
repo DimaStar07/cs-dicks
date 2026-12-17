@@ -472,10 +472,12 @@ export class Game {
       const base = this.map.spawn[team];
       const placed = [];
       for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2 + 0.35;
+        // игрок (i=0) встаёт в центр спавна, боты — по кольцу 3.4+ м,
+        // чтобы союзник не перекрывал обзор с первого кадра
+        const a = (i / 5) * Math.PI * 2 + 0.55;
         let best = null, bestScore = -1;
         for (let attempt = 0; attempt < 14; attempt++) {
-          const rad = 2.2 + (attempt % 4) * 0.85;
+          const rad = 3.4 + (attempt % 4) * 0.75;
           const ang = a + (attempt > 3 ? 0.5 : 0);
           const c = this.map.grid.randomOpenNear(
             base.x + Math.cos(ang) * rad,
@@ -663,8 +665,17 @@ export class Game {
     const ordered = this.pawns.slice().sort((a, b) => (a.isBot ? 1 : 0) - (b.isBot ? 1 : 0));
     for (const p of ordered) {
       const list = spawnPts[p.team];
-      const pt = list[used[p.team] % list.length] || this.map.spawn[p.team];
-      used[p.team]++;
+      // игрок всегда в центре спавна (лицом в карту); боты — по кольцу вокруг
+      let pt;
+      if (!p.isBot) {
+        pt = { x: this.map.spawn[p.team].x, z: this.map.spawn[p.team].z };
+        // убираем эту точку из списка ботов, чтобы никто не стоял в игроке
+        const idx = list.findIndex((q) => Math.hypot(q.x - pt.x, q.z - pt.z) < 3.0);
+        if (idx >= 0) list.splice(idx, 1);
+      } else {
+        pt = list[used[p.team] % list.length] || this.map.spawn[p.team];
+        used[p.team]++;
+      }
       const def = this.mapDef.spawns[p.team];
       p.pos.set(pt.x, 0, pt.z);
       p.input.yaw = def.yaw + rand(-0.15, 0.15);
@@ -1065,9 +1076,10 @@ export class Game {
   // ---------------------------------------------------------------- оружие
   _updatePawnWeapon(p, dt) {
     const f = p.f;
-    p.spreadHeat = Math.max(0, p.spreadHeat - dt * (p.input.fire ? 1.1 : 2.2));
-    p.recoil.x *= Math.max(0, 1 - dt * 4.5);
-    p.recoil.y *= Math.max(0, 1 - dt * 6.5);
+    if (!p.input.fire) p._burst = 0;
+    p.spreadHeat = Math.max(0, p.spreadHeat - dt * (p.input.fire ? 1.1 : 2.6));
+    p.recoil.x *= Math.max(0, 1 - dt * 5.0);
+    p.recoil.y *= Math.max(0, 1 - dt * 7.5);
     if (p.reloading > 0) {
       p.reloading -= dt;
       if (p.reloading <= 0) {
@@ -1135,8 +1147,11 @@ export class Game {
     const muzzle = p.muzzleWorld();
     if (p === this.player) {
       this.audio.seed(1, w);
-      this.cameraShake = Math.min(0.5, (this.cameraShake || 0) + (w.kick || 1) * 0.045);
+      this.cameraShake = Math.min(0.8, (this.cameraShake || 0) + (w.kick || 1) * 0.06);
+      this._fovKick = Math.min(5, (this._fovKick || 0) + (w.kick || 1) * 0.9);
       this.effects.muzzleFlash(muzzle, dir, w.slot === 'primary' ? 1.2 : 0.8);
+      // вспышка выстрела на экране (от первого лица) — без неё стрельба «немая»
+      this.onEvent({ type: 'shot', kick: w.kick || 1, slot: w.slot });
     } else if (this._hearable(eye)) {
       // громкость падает с расстоянием, ослабление сквозь стену
       const d = eye.distanceTo(this.player.eye);
@@ -1163,12 +1178,18 @@ export class Game {
       this.effects.tracer(muzzle, res.point, 0.055, 0.9);
     }
     if (p === this.player) {
-      // отдача / разброс
-      p.recoil.y += (w.kick || 1) * 0.0075;
-      p.recoil.x += rand(-1, 1) * (w.kick || 1) * 0.0035;
-      p.spreadHeat = Math.min(3, p.spreadHeat + (w.kick || 1) * 0.55);
+      // отдача: первые выстрелы вверх, дальше вверх-влево/вправо (как паттерн CS)
+      p._burst = (p._burst || 0) + 1;
+      const b = p._burst;
+      const k = w.kick || 1;
+      p.recoil.y += k * (0.0075 + Math.min(0.0065, b * 0.0009));
+      p.recoil.x += k * (Math.sin(b * 0.7 + 0.4) * 0.0042 + rand(-1, 1) * 0.0024);
+      p.spreadHeat = Math.min(3, p.spreadHeat + k * 0.55);
       if (hitAny) {
         this.onEvent({ type: 'hitmark' });
+        // звук попадания в тело — раньше его не было совсем, поэтому
+        // игрок не понимал, попал он или нет
+        this.audio.hit();
         if (headHit) { this.onEvent({ type: 'hitmarkHead' }); this.audio.headshot(); }
       }
     }
@@ -1201,6 +1222,7 @@ export class Game {
       this._damage(best, base, p, 'knife', false, 'chest');
       if (p === this.player) {
         this.onEvent({ type: 'hitmark' });
+        this.audio.hit();
         if (fromBack) this.onEvent({ type: 'backstab' });
       }
     }
@@ -1232,9 +1254,16 @@ export class Game {
       const k = clamp(1 - (best.dist / (w.range || 60)) * falloff * 1.4, 0.18, 1);
       dmg *= k;
       this._damage(best.pawn, dmg, src, w.key, best.head, best.zone);
-      this.effects.goo(point, dir, 6, best.head ? 1.4 : 0.8);
+      // крови/брызг побольше: попадание должно читаться издалека
+      this.effects.goo(point, dir, best.head ? 18 : 11, best.head ? 1.7 : 1.05);
+      if (src === this.player) {
+        // короткий толчок цели, чтобы тело дёрнулось от пули
+        best.pawn.f.hitFlash = 0.18;
+        best.pawn.f.recoilT = 0.18;
+      }
     } else if (wallHit) {
       this.effects.spark(point, wallHit.normal);
+      if (src === this.player) this.audio.impact();
     }
     this._shotResult.hit = !!best;
     this._shotResult.head = best ? best.head : false;
@@ -1693,10 +1722,12 @@ export class Game {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 4.2);
     }
     this.camera.position.set(eye.x + shakeX, eye.y + shakeY, eye.z);
+    // отдача камеры: короткий подскок FOV при выстреле
+    this._fovKick = Math.max(0, (this._fovKick || 0) - dt * 26);
     if (view.scoped > 0) {
       this.camera.fov = Math.max(18, this.settings.fov * 0.32);
     } else {
-      this.camera.fov = this.settings.fov + (view.f.vel.length() > 3 ? 1.4 : 0);
+      this.camera.fov = this.settings.fov + (view.f.vel.length() > 3 ? 1.4 : 0) + this._fovKick;
     }
     this.camera.updateProjectionMatrix();
     const dir = new THREE.Vector3(
@@ -2017,12 +2048,20 @@ class Effects {
   goo(pos, dir, n, scale = 1) {
     const col = this._gooCol;
     for (let i = 0; i < n; i++) {
-      const v = this._tmpV1.copy(dir).multiplyScalar(rand(1, 4))
-        .add(this._tmpV2.set(rand(-1, 1), rand(-0.2, 1.4), rand(-1, 1)).multiplyScalar(2.2));
-      this.spawnParticle(pos, v, col, rand(0.02, 0.06) * scale, rand(0.25, 0.6));
+      // часть брызг летит по направлению пули, часть — назад на стрелка (как кровь в CS2)
+      const back = i % 3 === 0;
+      const v = this._tmpV1.copy(dir).multiplyScalar(back ? -rand(0.4, 1.8) : rand(1.5, 5.5))
+        .add(this._tmpV2.set(rand(-1, 1), rand(-0.2, 1.6), rand(-1, 1)).multiplyScalar(back ? 1.4 : 2.6));
+      this.spawnParticle(pos, v, col, rand(0.035, 0.10) * scale, rand(0.3, 0.75));
     }
-    const decal = this.decal(pos, 0.28 * scale, 0x5a0b0c);
+    // тёмное пятно на стене/полу + облачко «тумана» из крови
+    const decal = this.decal(pos, 0.42 * scale, 0x4a0708);
     if (decal) decal.rotation.z = Math.random() * Math.PI * 2;
+    const puff = this.decal(pos, 0.26 * scale, 0x7a0d0e);
+    if (puff) {
+      puff.rotation.z = Math.random() * Math.PI * 2;
+      if (puff.parent) puff.position.addScaledVector(dir, -0.03);
+    }
   }
 
   dust(pos, n, scale = 1) {
