@@ -571,7 +571,18 @@ export function buildMap(scene, renderer, def) {
       uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHorizon;
       uniform vec3 uSun; uniform vec3 uSunColor;
       varying vec3 vDir;
-      float hash(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1,0)), f.x),
+                   mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+      }
+      float fbm(vec2 p){
+        float a = 0.5, s = 0.0;
+        for (int i = 0; i < 5; i++) { s += a * noise(p); p = p * 2.03 + vec2(17.0, 9.0); a *= 0.5; }
+        return s;
+      }
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, -0.3, 1.0);
@@ -579,11 +590,21 @@ export function buildMap(scene, renderer, def) {
         c = mix(c, uTop, smoothstep(0.30, 0.95, h));
         float md = max(dot(d, uSun), 0.0);
         c += uSunColor * pow(md, 900.0) * 3.2;
-        c += uSunColor * pow(md, 24.0) * 0.22;
-        c += uSunColor * pow(md, 3.0) * 0.05;
-        // лёгкие облачные полосы
-        float cl = hash(floor(d * 22.0)) * 0.0;
-        c += vec3(cl);
+        c += uSunColor * pow(md, 24.0) * 0.26;
+        c += uSunColor * pow(md, 3.0) * 0.06;
+        // объёмные облака: проекция луча на «небесный свод»
+        if (d.y > 0.02) {
+          vec2 uv = d.xz / (d.y + 0.22);
+          float cl = fbm(uv * 0.55 + vec2(3.1, 1.7));
+          cl += fbm(uv * 1.4 + vec2(1.3, 5.2)) * 0.35;
+          float cover = smoothstep(0.58, 0.92, cl) * smoothstep(0.02, 0.22, d.y);
+          // подсветка облаков со стороны солнца
+          float lit = 0.55 + 0.45 * pow(md, 2.0) + 0.25 * (1.0 - smoothstep(0.58, 0.82, cl));
+          vec3 cloudCol = mix(vec3(0.62, 0.68, 0.78), uSunColor, 0.65) * lit;
+          c = mix(c, cloudCol, cover * 0.82);
+        }
+        // горизонтная дымка
+        c = mix(c, uHorizon, (1.0 - smoothstep(0.0, 0.10, abs(d.y))) * 0.35);
         gl_FragColor = vec4(c, 1.0);
       }`,
     toneMapped: false,
@@ -592,17 +613,62 @@ export function buildMap(scene, renderer, def) {
   sky.frustumCulled = false;
   root.add(sky);
 
+  // Env-карта для отражений: градиент неба + земля + солнце + «город»
+  // (силуэты стен дают живые блики на металле и коже, как в CS2).
   const envScene = new THREE.Scene();
-  const envBox = new THREE.Mesh(new THREE.BoxGeometry(100, 60, 100), new THREE.MeshBasicMaterial({ color: def.sky.mid, side: THREE.BackSide }));
-  envScene.add(envBox);
+  const envGrad = new THREE.Mesh(
+    new THREE.SphereGeometry(50, 24, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        uTop: { value: new THREE.Color(def.sky.top) },
+        uMid: { value: new THREE.Color(def.sky.mid) },
+        uHorizon: { value: new THREE.Color(def.sky.horizon) },
+        uGround: { value: new THREE.Color(def.ground[0] * 0.55, def.ground[1] * 0.5, def.ground[2] * 0.42) },
+        uSun: { value: new THREE.Vector3(...def.sky.sunDir).normalize() },
+        uSunColor: { value: new THREE.Color(def.sky.sun) },
+      },
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `
+        uniform vec3 uTop, uMid, uHorizon, uGround, uSun, uSunColor; varying vec3 vD;
+        void main(){
+          vec3 d = normalize(vD);
+          float h = d.y;
+          vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.35, h));
+          c = mix(c, uTop, smoothstep(0.3, 0.95, h));
+          c = mix(c, uGround, smoothstep(0.0, -0.25, h));
+          float md = max(dot(d, uSun), 0.0);
+          c += uSunColor * pow(md, 60.0) * 1.6;
+          c += uSunColor * pow(md, 6.0) * 0.18;
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    }),
+  );
+  envScene.add(envGrad);
+  // тёмные «здания» по горизонту — для контрастных отражений
+  const envBuildMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(def.wall[0] * 0.4, def.wall[1] * 0.38, def.wall[2] * 0.34) });
+  const envBuildGeos = [];
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + 0.3;
+    const w = 3 + (i % 3) * 2, hh = 4 + (i % 4) * 3;
+    const bg = new THREE.BoxGeometry(w, hh, 2);
+    bg.translate(Math.cos(a) * 22, hh / 2 - 2, Math.sin(a) * 22);
+    bg.rotateY(-a);
+    envBuildGeos.push(bg);
+  }
+  const envBuilds = new THREE.Mesh(mergeGeos(envBuildGeos), envBuildMat);
+  envScene.add(envBuilds);
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
-  const envRT = pmrem.fromScene(envScene, 0.04);
+  const envRT = pmrem.fromScene(envScene, 0.02);
   scene.environment = envRT.texture;
   pmrem.dispose();
   // env-сцена одноразовая — сразу освобождаем её геометрию и материал
-  envBox.geometry.dispose();
-  envBox.material.dispose();
+  envGrad.geometry.dispose();
+  envGrad.material.dispose();
+  for (const g of envBuildGeos) g.dispose();
+  envBuilds.geometry.dispose();
+  envBuildMat.dispose();
 
   // ----- материалы -----
   const groundMat = concreteMaterial({ seed: 91, repeat: [1, 1], base: def.ground, wet: false, normalStrength: 1.0, streakAmount: 0.05 });
@@ -610,8 +676,10 @@ export function buildMap(scene, renderer, def) {
   const stoneMat = paintedMaterial({ seed: 12, base: [def.wall[0] * 0.85, def.wall[1] * 0.85, def.wall[2] * 0.82], size: 256 });
   const woodMat = paintedMaterial({ seed: 7, base: [0.26, 0.19, 0.13], size: 256 });
   const metalMat = metalMaterial({ seed: 21, repeat: [1, 1] });
-  const crateMat = new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.85, metalness: 0.03 });
-  const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.62), roughness: 0.8, metalness: 0.05, color: 0xb0a898 });
+  const crateMap = crateTexture();
+  crateMap.anisotropy = 8;
+  const crateMat = new THREE.MeshStandardMaterial({ map: crateMap, roughness: 0.82, metalness: 0.03, envMapIntensity: 0.4 });
+  const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.72), roughness: 0.8, metalness: 0.05, color: 0xc8bca8 });
   // материалы детализации: штукатурка, кирпич, дерево, ткань, камень, ковёр, иероглифы, лампа
   const plasterMat = plasterMaterial({ seed: def.id === 'anubis' ? 14 : 4, base: def.wall, repeat: [1, 1] });
   const brickMat = brickMaterial({
@@ -785,7 +853,7 @@ export function buildMap(scene, renderer, def) {
     const loc = (lx, lz) => [p.x + lx * Math.cos(GROT) + lz * Math.sin(GROT), p.z - lx * Math.sin(GROT) + lz * Math.cos(GROT)];
     if (p.t === 'crate') {
       const s = p.s || 1.5;
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), p.y ? crateMat2 : crateMat);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat);
       mesh.position.y = s / 2;
       mesh.rotation.y = Math.PI / 2 * Math.round(rot / (Math.PI / 2));
       mesh.castShadow = true; mesh.receiveShadow = true;
@@ -1169,8 +1237,9 @@ export function buildMap(scene, renderer, def) {
     const water = new THREE.Mesh(
       new THREE.PlaneGeometry(w.w, w.d),
       new THREE.MeshPhysicalMaterial({
-        color: 0x245a63, roughness: 0.08, metalness: 0.1,
-        transparent: true, opacity: 0.82, clearcoat: 1, clearcoatRoughness: 0.05,
+        color: 0x123a42, roughness: 0.16, metalness: 0.25,
+        transparent: true, opacity: 0.72, clearcoat: 0.8, clearcoatRoughness: 0.12,
+        envMapIntensity: 0.75,
       }),
     );
     water.rotation.x = -Math.PI / 2;
@@ -1197,24 +1266,139 @@ export function buildMap(scene, renderer, def) {
     root.add(sign);
   }
 
+  // ----- город сверху: над стенами — крыши, зубцы, башни, окна -----
+  // Стены заканчиваются на WALL_H=4.6, а камера смотрит вверх — без этого
+  // над картой была пустота. Строим силуэт «сверху» над закрытыми клетками.
+  {
+    const roofMat = new THREE.MeshStandardMaterial({ color: def.id === 'anubis' ? 0xb8a47c : 0xa8865a, roughness: 0.88, metalness: 0.02 });
+    const roofMat2 = new THREE.MeshStandardMaterial({ color: def.id === 'anubis' ? 0x8a7650 : 0x8a6b48, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide });
+    const winMat = new THREE.MeshStandardMaterial({ color: 0x1a1612, roughness: 0.4, metalness: 0.2 });
+    const woodDMat = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.85, metalness: 0.02 });
+    const beamMat = new THREE.MeshStandardMaterial({ color: 0x3a2c1e, roughness: 0.9, metalness: 0.02 });
+    const roofGeos = [], winGeos = [], beamGeos = [];
+    // разбросанные «дома» над стенами: берём клетки стен подальше от края карты
+    let seed = 1337;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let j = 1; j < N - 1; j++) {
+      for (let i = 1; i < N - 1; i++) {
+        if (grid.isOpen(i, j)) continue;
+        // только «толстые» куски стен — чтобы крыши не висели над проходами
+        let thick = 0;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (!grid.isOpen(i + di, j + dj)) thick++;
+        if (thick < 8) continue;
+        if (rnd() > 0.42) continue;
+        const x = grid.cellCenter(i), z = grid.cellCenter(j);
+        const hh = 1.2 + rnd() * 2.2;         // высота дома над стеной
+        const w = 1.4 + rnd() * 0.6, d = 1.4 + rnd() * 0.6;
+        const bg = new THREE.BoxGeometry(w, hh, d);
+        bg.translate(x, WALL_H + hh / 2, z);
+        roofGeos.push(bg);
+        // «зубцы»/парапет поверх крыши
+        const par = new THREE.BoxGeometry(w + 0.25, 0.28, d + 0.25);
+        par.translate(x, WALL_H + hh + 0.14, z);
+        roofGeos.push(par);
+        // тёмные окна-проёмы на стороне, обращённой к карте (случайная)
+        if (rnd() > 0.45) {
+          const along = (rnd() > 0.5);
+          const side = rnd() > 0.5 ? 1 : -1;
+          const wg = new THREE.BoxGeometry(along ? 0.55 : 0.08, 0.85, along ? 0.08 : 0.55);
+          if (along) wg.translate(x + (rnd() - 0.5) * w * 0.4, WALL_H + hh * 0.58, z + side * (d / 2 + 0.04));
+          else wg.translate(x + side * (w / 2 + 0.04), WALL_H + hh * 0.58, z + (rnd() - 0.5) * d * 0.4);
+          winGeos.push(wg);
+        }
+        // деревянная балка-консоль
+        if (rnd() > 0.6) {
+          const bm = new THREE.BoxGeometry(0.16, 0.16, d + 0.9);
+          bm.translate(x, WALL_H + hh - 0.25, z + (rnd() > 0.5 ? 0.4 : -0.4));
+          beamGeos.push(bm);
+        }
+      }
+    }
+    // высокие башни-минареты в углах карты для силуэта
+    for (const [tx, tz, th] of [[-44, -44, 6], [44, -44, 5], [-44, 44, 5.5], [44, 44, 6.5]]) {
+      const tw = new THREE.BoxGeometry(2.6, th, 2.6);
+      tw.translate(tx, WALL_H + th / 2, tz);
+      roofGeos.push(tw);
+      const cap = new THREE.ConeGeometry(2.1, 2.0, 4);
+      cap.rotateY(Math.PI / 4);
+      cap.translate(tx, WALL_H + th + 1.0, tz);
+      roofGeos.push(cap);
+    }
+    const addMerged = (geos, mat, shadow) => {
+      if (!geos.length) return;
+      for (const gg of geos) worldUV(gg, 3);
+      const merged = mergeGeos(geos);
+      for (const gg of geos) gg.dispose();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      root.add(mesh);
+    };
+    addMerged(roofGeos, roofMat, true);
+    addMerged(winGeos, winMat, false);
+    addMerged(beamGeos, beamMat, false);
+    ownMaterials.push(roofMat, roofMat2, winMat, woodDMat, beamMat);
+  }
+
   // ----- свет -----
-  const hemi = new THREE.HemisphereLight(0xcfe2ff, 0x8a7350, 1.6);
+  const hemi = new THREE.HemisphereLight(0xbcd6ff, 0x9c7f52, 1.15);
   root.add(hemi);
 
-  const sun = new THREE.DirectionalLight(def.sky.sun, 2.6);
+  const sun = new THREE.DirectionalLight(def.sky.sun, 3.1);
   sun.position.set(def.sky.sunDir[0] * 60, def.sky.sunDir[1] * 60, def.sky.sunDir[2] * 60);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.left = -52;
   sun.shadow.camera.right = 52;
   sun.shadow.camera.top = 52;
   sun.shadow.camera.bottom = -52;
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 180;
-  sun.shadow.bias = -0.0009;
-  sun.shadow.normalBias = 0.05;
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.035;
   root.add(sun);
   root.add(sun.target);
+
+  // тёплый заполняющий свет с противоположной стороны — тени не чёрные,
+  // а с холодным/тёплым оттенком, как в CS2
+  const fill = new THREE.DirectionalLight(0x9fc0ff, 0.55);
+  fill.position.set(-def.sky.sunDir[0] * 40, 22, -def.sky.sunDir[2] * 40);
+  root.add(fill);
+  // отражённый от песка тёплый свет снизу
+  const bounce = new THREE.DirectionalLight(new THREE.Color(def.ground[0], def.ground[1], def.ground[2]), 0.35);
+  bounce.position.set(0, -30, 0);
+  root.add(bounce);
+
+  // ----- мелкие камни/щебень по земле (InstancedMesh — один draw call) -----
+  {
+    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x8a7c64, roughness: 0.95, metalness: 0.0 });
+    const count = 420;
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, count);
+    rocks.receiveShadow = true;
+    const mat4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const pos = new THREE.Vector3(), scl = new THREE.Vector3();
+    let placed = 0;
+    for (let k = 0; k < 3000 && placed < count; k++) {
+      const x = (Math.random() - 0.5) * 92, z = (Math.random() - 0.5) * 92;
+      if (!grid.openAt(x, z)) continue;
+      // камни кучкуются у стен
+      const nearWall = !grid.openAt(x + 0.8, z) || !grid.openAt(x - 0.8, z) || !grid.openAt(x, z + 0.8) || !grid.openAt(x, z - 0.8);
+      if (!nearWall && Math.random() < 0.72) continue;
+      const s = 0.035 + Math.random() * 0.11;
+      pos.set(x, s * 0.35, z);
+      e.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      q.setFromEuler(e);
+      scl.set(s * (0.7 + Math.random() * 0.9), s * (0.45 + Math.random() * 0.5), s * (0.7 + Math.random() * 0.9));
+      mat4.compose(pos, q, scl);
+      rocks.setMatrixAt(placed++, mat4);
+    }
+    rocks.count = placed;
+    rocks.instanceMatrix.needsUpdate = true;
+    root.add(rocks);
+    ownMaterials.push(rockMat);
+  }
 
   // амбиентная «пыль» в воздухе
   const dustGeo = new THREE.BufferGeometry();

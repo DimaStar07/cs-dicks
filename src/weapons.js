@@ -399,11 +399,19 @@ export function buildViewModel(key) {
   const g = new THREE.Group();
   if (!W) return g;
 
-  const skin = new THREE.MeshStandardMaterial({ color: 0xd2a184, roughness: 0.55, metalness: 0.02 });
-  const skinDark = new THREE.MeshStandardMaterial({ color: 0xb08468, roughness: 0.62, metalness: 0.02 });
-  const metal = new THREE.MeshStandardMaterial({ color: 0x3c424a, roughness: 0.45, metalness: 0.7 });
-  const metalLight = new THREE.MeshStandardMaterial({ color: 0x5c636d, roughness: 0.4, metalness: 0.75 });
-  const plastic = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.8, metalness: 0.1 });
+  const skin = new THREE.MeshPhysicalMaterial({
+    color: 0xd2a184, roughness: 0.5, metalness: 0.0,
+    clearcoat: 0.5, clearcoatRoughness: 0.35, sheen: 0.4, sheenColor: new THREE.Color(0xffd9b8),
+    envMapIntensity: 0.55,
+  });
+  const skinDark = new THREE.MeshPhysicalMaterial({
+    color: 0xb08468, roughness: 0.56, metalness: 0.0,
+    clearcoat: 0.4, clearcoatRoughness: 0.4, envMapIntensity: 0.45,
+  });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x3c424a, roughness: 0.36, metalness: 0.85, envMapIntensity: 1.15 });
+  const metalLight = new THREE.MeshStandardMaterial({ color: 0x7a838e, roughness: 0.28, metalness: 0.92, envMapIntensity: 1.3 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc9a04a, roughness: 0.3, metalness: 0.95, envMapIntensity: 1.3 });
+  const plastic = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.72, metalness: 0.12, envMapIntensity: 0.6 });
 
   if (W.slot === 'knife') {
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.034, 0.34, 14), skin);
@@ -452,13 +460,23 @@ export function buildViewModel(key) {
     rr.position.z = -0.14 - i * (L * 0.2);
     g.add(rr);
   }
-  // прицельная планка и мушка
+  // прицельная планка и мушка (с целиком — «ухо» прицела)
   const sightBase = new THREE.Mesh(new THREE.BoxGeometry(R * 0.5, R * 0.5, L * 0.3), metal);
   sightBase.position.set(0, R * 1.25, -L * 0.32);
   g.add(sightBase);
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.BoxGeometry(R * 0.16, R * 0.6, R * 0.5), metalLight);
+    ear.position.set(side * R * 0.3, R * 1.62, -L * 0.36);
+    g.add(ear);
+  }
   const frontSight = new THREE.Mesh(new THREE.BoxGeometry(R * 0.28, R * 0.75, R * 0.28), metalLight);
   frontSight.position.set(0, R * 1.7, -L * 0.86);
   g.add(frontSight);
+  // маленький красный «светящийся» целик (подсветка, как на тактических стволах)
+  const dotMat = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff2a1a, emissiveIntensity: 2.0, roughness: 0.4 });
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(R * 0.1, 8, 6), dotMat);
+  dot.position.set(0, R * 1.58, -L * 0.22);
+  g.add(dot);
   // головка
   const glans = new THREE.Mesh(new THREE.SphereGeometry(R * 1.5, 18, 14), skin);
   glans.scale.set(1, 1, 0.92);
@@ -489,12 +507,25 @@ export function buildViewModel(key) {
   rail.position.set(0, R * 0.9, -L * 0.10);
   g.add(rail);
 
+  // окно выброса гильз + латунный патрон (деталь, которая читается крупным планом)
+  const eject = new THREE.Mesh(new THREE.BoxGeometry(R * 0.55, R * 0.42, R * 0.95), metal);
+  eject.position.set(R * 0.55, R * 0.32, -L * 0.08);
+  g.add(eject);
+  const casing = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.16, R * 0.16, R * 0.62, 8), brass);
+  casing.rotation.z = Math.PI / 2;
+  casing.position.set(R * 0.92, R * 0.36, -L * 0.08);
+  g.add(casing);
+
   if (W.slot === 'primary') {
     // магазин
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(R * 1.15, R * 2.0, R * 1.5), metal);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(R * 1.15, R * 2.0, R * 1.5), metalLight);
     mag.position.set(0, -R * 1.5, -L * 0.02);
     mag.rotation.x = key === 'ak47' ? 0.3 : 0.1;
     g.add(mag);
+    const magBase = new THREE.Mesh(new THREE.BoxGeometry(R * 1.25, R * 0.28, R * 1.6), metal);
+    magBase.position.set(0, -R * 2.52, key === 'ak47' ? -L * 0.02 - R * 0.6 : -L * 0.02 - R * 0.2);
+    magBase.rotation.x = mag.rotation.x;
+    g.add(magBase);
     // приклад
     const stock = new THREE.Mesh(new THREE.BoxGeometry(R * 1.4, R * 1.5, L * 0.24), plastic);
     stock.position.set(0, -R * 0.35, L * 0.16);

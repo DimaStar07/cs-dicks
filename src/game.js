@@ -2,6 +2,12 @@
 // Всё считается на клиенте; для онлайна хост — авторитет (см. net.js).
 
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { MAPS, buildMap, CELL, MAP_HALF, N } from './maps.js';
 import { Fighter, TEAMS } from './character.js';
 import { WEAPONS, SHOP, GEAR, buildWorldWeapon, buildViewModel, weaponMuzzleOffset } from './weapons.js';
@@ -289,11 +295,11 @@ export class Game {
       }, false);
     }
     this.contextLost = false;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : 1.35));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : 1.5));
     this.renderer.shadowMap.enabled = this.quality !== 'low';
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
@@ -338,6 +344,7 @@ export class Game {
       showFps: true,
     };
 
+    this._setupPost();
     this._bindEvents();
     this._resize();
     window.addEventListener('resize', () => this._resize());
@@ -361,6 +368,88 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- setup
+  // Постобработка: HDR-буфер -> bloom (лампы/солнце/вспышки) ->
+  // ACES-тонмаппинг -> цветокоррекция+виньетка+зерно -> FXAA.
+  _setupPost() {
+    const size = new THREE.Vector2(
+      Math.max(1, this.container.clientWidth || window.innerWidth),
+      Math.max(1, this.container.clientHeight || window.innerHeight),
+    );
+    const rt = new THREE.WebGLRenderTarget(size.x, size.y, {
+      type: THREE.HalfFloatType,
+      samples: this.quality === 'low' ? 0 : 4,
+    });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(size.x, size.y);
+
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(this.renderPass);
+
+    // вьюмодель рисуется вторым проходом в тот же буфер с очисткой глубины
+    this.viewRenderPass = new RenderPass(this.viewScene, this.viewCamera);
+    this.viewRenderPass.clear = false;
+    this.viewRenderPass.clearDepth = true;
+    this.composer.addPass(this.viewRenderPass);
+
+    this.bloomPass = new UnrealBloomPass(size, 0.34, 0.55, 0.82);
+    this.bloomPass.enabled = this.quality !== 'low';
+    this.composer.addPass(this.bloomPass);
+
+    this.composer.addPass(new OutputPass());
+
+    // Цветокоррекция «как в шутерах»: контраст, насыщенность, тёплые света,
+    // холодные тени, виньетка и лёгкое зерно (убирает «пластиковость»).
+    this.gradePass = new ShaderPass({
+      uniforms: {
+        tDiffuse: { value: null },
+        uVignette: { value: 0.34 },
+        uGrain: { value: 0.035 },
+        uSat: { value: 1.12 },
+        uContrast: { value: 1.08 },
+        uTime: { value: 0 },
+        uHit: { value: 0 },
+      },
+      vertexShader: /* glsl */`
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: /* glsl */`
+        uniform sampler2D tDiffuse;
+        uniform float uVignette; uniform float uGrain; uniform float uSat;
+        uniform float uContrast; uniform float uTime; uniform float uHit;
+        varying vec2 vUv;
+        float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+        void main() {
+          vec3 c = texture2D(tDiffuse, vUv).rgb;
+          // контраст и насыщенность
+          c = (c - 0.5) * uContrast + 0.5;
+          float l = dot(c, vec3(0.299, 0.587, 0.114));
+          c = mix(vec3(l), c, uSat);
+          // тёплый свет / холодные тени
+          c += vec3(0.018, 0.008, -0.012) * smoothstep(0.35, 1.0, l);
+          c += vec3(-0.010, 0.0, 0.022) * smoothstep(0.45, 0.0, l);
+          // виньетка
+          vec2 q = vUv - 0.5;
+          float v = smoothstep(0.85, 0.25, length(q) * (1.0 + uVignette));
+          c *= mix(1.0, v, uVignette * 1.35);
+          // красная пульсация урона
+          if (uHit > 0.001) c = mix(c, vec3(0.55, 0.03, 0.02), uHit * smoothstep(0.25, 0.78, length(q)));
+          // зерно
+          float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 37.0) - 0.5;
+          c += g * uGrain * (1.0 - l * 0.6);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }`,
+    });
+    this.composer.addPass(this.gradePass);
+
+    this.fxaaPass = new ShaderPass(FXAAShader);
+    this.fxaaPass.material.uniforms.resolution.value.set(
+      1 / (size.x * this.renderer.getPixelRatio()),
+      1 / (size.y * this.renderer.getPixelRatio()),
+    );
+    this.composer.addPass(this.fxaaPass);
+  }
+
   _bindEvents() {
     const el = this.renderer.domElement;
     el.addEventListener('mousedown', (e) => {
@@ -422,6 +511,12 @@ export class Game {
     this.camera.updateProjectionMatrix();
     this.viewCamera.aspect = w / h;
     this.viewCamera.updateProjectionMatrix();
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
+      const pr = this.renderer.getPixelRatio();
+      this.fxaaPass.material.uniforms.resolution.value.set(1 / (w * pr), 1 / (h * pr));
+    }
   }
 
   // ---------------------------------------------------------------- map
@@ -477,7 +572,7 @@ export class Game {
         const a = (i / 5) * Math.PI * 2 + 0.55;
         let best = null, bestScore = -1;
         for (let attempt = 0; attempt < 14; attempt++) {
-          const rad = 3.4 + (attempt % 4) * 0.75;
+          const rad = 5.0 + (attempt % 4) * 0.85;
           const ang = a + (attempt > 3 ? 0.5 : 0);
           const c = this.map.grid.randomOpenNear(
             base.x + Math.cos(ang) * rad,
@@ -499,14 +594,21 @@ export class Game {
 
   _setupViewModel() {
     this.viewScene.clear();
-    const hemi = new THREE.HemisphereLight(0xfff0d8, 0x40372c, 2.0);
+    this.viewScene.environment = this.map ? this.map.envTexture : null;
+    this.viewScene.background = null;
+    const hemi = new THREE.HemisphereLight(0xfff0d8, 0x40372c, 1.6);
     this.viewScene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffffff, 2.4);
+    const key = new THREE.DirectionalLight(0xfff4e0, 2.6);
     key.position.set(0.6, 1.2, 0.8);
     this.viewScene.add(key);
-    const rim = new THREE.DirectionalLight(0x8fb8ff, 0.9);
+    const rim = new THREE.DirectionalLight(0x8fb8ff, 1.1);
     rim.position.set(-1, 0.4, -1);
     this.viewScene.add(rim);
+    // тёплый контровой от солнца карты — вьюмодель не висит в вакууме
+    const sun = new THREE.DirectionalLight(0xffe2b0, 1.4);
+    const sd = (this.mapDef && this.mapDef.sky && this.mapDef.sky.sunDir) || [0.55, 0.62, -0.55];
+    sun.position.set(sd[0], sd[1], sd[2]);
+    this.viewScene.add(sun);
     this.viewModelRoot = new THREE.Group();
     this.viewScene.add(this.viewModelRoot);
   }
@@ -796,14 +898,16 @@ export class Game {
       this._lowFpsTime = 0;
       this._autoQuality++;
       if (this._autoQuality === 1) {
-        // шаг 1: снижаем разрешение
+        // шаг 1: снижаем разрешение и отключаем bloom (самое дорогое)
         this.renderer.setPixelRatio(1);
         this._resize();
+        if (this.bloomPass) this.bloomPass.enabled = false;
       } else if (this._autoQuality === 2) {
-        // шаг 2: выключаем тени
+        // шаг 2: выключаем тени и FXAA
         this.renderer.shadowMap.enabled = false;
         if (this.map && this.map.sun) this.map.sun.castShadow = false;
-        this.scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+        if (this.fxaaPass) this.fxaaPass.enabled = false;
+        this.scene.traverse((o) => { if (o.material && o.material.needsUpdate !== undefined) o.material.needsUpdate = true; });
       }
     }
   }
@@ -1382,6 +1486,7 @@ export class Game {
     target.lastDamageFrom = attacker;
     if (target === this.player) {
       this.cameraShake = Math.min(1.2, (this.cameraShake || 0) + 0.45);
+      this._hurtFlash = Math.min(1.4, (this._hurtFlash || 0) + 0.55);
       this.audio.hurt();
       this.onEvent({ type: 'hurt', hp: Math.max(0, Math.round(target.f.hp)), dmg: Math.round(d), from: attacker ? attacker.name : '', head, zone,
         ax: attacker ? attacker.pos.x : target.pos.x, az: attacker ? attacker.pos.z : target.pos.z,
@@ -1802,12 +1907,15 @@ export class Game {
     this._lastYaw = view.input.yaw;
     const bob = Math.sin(view.footPhase * 1.4) * Math.min(0.02, sp * 0.006);
 
-    this.viewGroup.position.set(0.20 + this._vmSway.x * 0.2, -0.19 + bob, -0.55);
+    // вьюмодель в правом нижнем углу, компактная (как в CS2), а не на полэкрана
+    this.viewGroup.position.set(0.20 + this._vmSway.x * 0.18, -0.19 + bob, -0.55);
     this.viewGroup.rotation.set(0.02, 0.06, 0.03);
     this.viewGroup.scale.setScalar(0.50);
     this._vmKick = Math.max(0, (this._vmKick || 0) - dt * 7);
-    this.viewGroup.position.z += this._vmKick * (w.kick || 1) * 0.035;
-    this.viewGroup.rotation.x = -this._vmKick * 0.07;
+    this.viewGroup.position.z += this._vmKick * (w.kick || 1) * 0.05;
+    this.viewGroup.rotation.x = -this._vmKick * 0.10;
+    // покачивание от бега
+    this.viewGroup.position.y += Math.abs(Math.sin(view.footPhase * 1.4)) * Math.min(0.018, sp * 0.005);
     // перезарядка — опускание
     if (view.reloading > 0) {
       const k = Math.sin(Math.min(1, view.reloading / (w.reload || 2)) * Math.PI);
@@ -1823,13 +1931,25 @@ export class Game {
     if (this.contextLost) return;
     try {
       this.effects.render();
-      this.renderer.clear();
-      this.renderer.render(this.scene, this.camera);
-      if (this.viewModelRoot && this.viewModelRoot.visible) {
-        this.renderer.autoClear = false;
-        this.renderer.clearDepth();
-        this.renderer.render(this.viewScene, this.viewCamera);
-        this.renderer.autoClear = true;
+      if (this.composer && this.composer.passes.length) {
+        // вьюмодель рисуем только когда она видима (не в скоупе, не в смерти)
+        const showView = !!(this.viewModelRoot && this.viewModelRoot.visible);
+        this.viewRenderPass.enabled = showView;
+        if (this.gradePass) {
+          this.gradePass.uniforms.uTime.value = this.time;
+          this._hurtFlash = Math.max(0, (this._hurtFlash || 0) - 0.03);
+          this.gradePass.uniforms.uHit.value = Math.min(1, this._hurtFlash * 2.2);
+        }
+        this.composer.render();
+      } else {
+        this.renderer.clear();
+        this.renderer.render(this.scene, this.camera);
+        if (this.viewModelRoot && this.viewModelRoot.visible) {
+          this.renderer.autoClear = false;
+          this.renderer.clearDepth();
+          this.renderer.render(this.viewScene, this.viewCamera);
+          this.renderer.autoClear = true;
+        }
       }
     } catch (e) {
       // одна ошибка рендера не должна ронять игру: логируем и продолжаем

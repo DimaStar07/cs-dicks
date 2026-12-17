@@ -48,26 +48,27 @@ function sphere(r, mat, sx = 1, sy = 1, sz = 1) {
 export function makeBodyMaterials(team) {
   const T = TEAMS[team] || TEAMS.t;
   const body = new THREE.MeshPhysicalMaterial({
-    color: T.body, roughness: 0.42, metalness: 0.0,
-    clearcoat: 0.55, clearcoatRoughness: 0.35,
+    color: T.body, roughness: 0.38, metalness: 0.0,
+    clearcoat: 0.65, clearcoatRoughness: 0.28,
     sheen: 0.6, sheenColor: new THREE.Color(T.accent), sheenRoughness: 0.5,
     emissive: 0x000000, emissiveIntensity: 0,
+    envMapIntensity: 0.85,
   });
   const bodyDark = new THREE.MeshPhysicalMaterial({
-    color: T.bodyDark, roughness: 0.5, metalness: 0.0,
-    clearcoat: 0.45, clearcoatRoughness: 0.45,
+    color: T.bodyDark, roughness: 0.46, metalness: 0.0,
+    clearcoat: 0.5, clearcoatRoughness: 0.4, envMapIntensity: 0.7,
   });
   const skin = new THREE.MeshPhysicalMaterial({
-    color: T.skin, roughness: 0.38, metalness: 0.0,
-    clearcoat: 0.6, clearcoatRoughness: 0.3,
+    color: T.skin, roughness: 0.34, metalness: 0.0,
+    clearcoat: 0.7, clearcoatRoughness: 0.25, envMapIntensity: 0.95,
   });
   const eye = new THREE.MeshStandardMaterial({ color: 0xf6f2e6, roughness: 0.15 });
   const pupil = new THREE.MeshStandardMaterial({ color: 0x0a0c0e, roughness: 0.1 });
-  const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.4, metalness: 0.8 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.32, metalness: 0.85, envMapIntensity: 1.1 });
   const cloth = new THREE.MeshStandardMaterial({ color: T.bodyDark, roughness: 0.9, metalness: 0.0 });
   const visor = new THREE.MeshPhysicalMaterial({
-    color: T.bodyDark, roughness: 0.12, metalness: 0.35,
-    clearcoat: 1.0, clearcoatRoughness: 0.08,
+    color: T.bodyDark, roughness: 0.08, metalness: 0.45,
+    clearcoat: 1.0, clearcoatRoughness: 0.05, envMapIntensity: 1.4,
   });
   const slit = new THREE.MeshStandardMaterial({ color: 0x3a2418, roughness: 0.85, metalness: 0.0 });
   return { body, bodyDark, skin, eye, pupil, metal, cloth, visor, slit };
@@ -251,10 +252,33 @@ export class Fighter {
     }
 
     // ---- оружие в руках ----
+    // (раньше wHolder был на 0.34 м ВПЕРЕДИ тела и оружие висело в воздухе —
+    //  теперь он у правого бока, в руке)
     const wHolder = new THREE.Group();
-    wHolder.position.set(0.28, 0.68, 0.34);
+    wHolder.position.set(0.33, 0.70, 0.10);
     torso.add(wHolder);
     this.weaponHolder = wHolder;
+
+    // ---- тёмные «подсумки»/ремни на стволе: добавляют детализацию силуэту ----
+    for (const [yy, wdt] of [[0.42, 0.02], [0.92, 0.014]]) {
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.288, wdt, 6, 26), M.cloth);
+      strap.rotation.x = Math.PI / 2;
+      strap.position.y = yy;
+      strap.scale.z = 0.92;
+      strap.castShadow = true;
+      torso.add(strap);
+    }
+    // «жилка» вдоль ствола — рельеф, который ловит свет
+    const vein = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.72, 4, 8), M.bodyDark);
+    vein.position.set(0, 0.62, 0.265);
+    vein.rotation.x = 0.04;
+    torso.add(vein);
+    // воротник-«крайняя плоть» на переходе к головке
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.246, 0.05, 8, 24), M.body);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = 1.33;
+    collar.castShadow = true;
+    torso.add(collar);
 
     // ---- «нимб» команды и подпись ----
     const ringGeo = new THREE.RingGeometry(0.34, 0.46, 24);
