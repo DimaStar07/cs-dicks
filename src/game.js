@@ -385,7 +385,13 @@ export class Game {
   requestLock() {
     const el = this.renderer.domElement;
     if (document.pointerLockElement !== el) {
-      try { el.requestPointerLock?.(); } catch {}
+      try {
+        // В новых Chrome requestPointerLock возвращает Promise и при
+        // отсутствии жеста пользователя реджектится — без .catch это
+        // вылетает как unhandled rejection в консоли (и в логах охотников).
+        const p = el.requestPointerLock?.();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {}
     }
   }
 
@@ -720,7 +726,8 @@ export class Game {
     }
     for (const p of this.pawns) p.money = clamp(p.money, 0, 16000);
 
-    this.audio.waveClear();
+    // гонг окончания раунда — победный или проигрышный
+    this.audio.roundEnd(winner === (this.player ? this.player.team : 't'));
     this.onEvent({ type: 'roundEnd', winner, reason, scoreT: m.scoreT, scoreCT: m.scoreCT });
     this.emitState();
 
@@ -786,7 +793,7 @@ export class Game {
       if (m.phaseT <= 0) {
         m.phase = 'live';
         m.phaseT = ROUND.live;
-        this.audio.waveHorn();
+        this.audio.roundStart();
         this.onEvent({ type: 'live' });
       }
     } else if (m.phase === 'live') {
@@ -1441,7 +1448,15 @@ export class Game {
           b.state = 'carried';
           b.carrier = p;
           p.f.hasBomb = true;
-          if (b.mesh) { this.scene.remove(b.mesh); b.mesh = null; }
+          if (b.mesh) {
+            this.scene.remove(b.mesh);
+            b.mesh.traverse((o) => {
+              if (o.geometry) o.geometry.dispose();
+              if (o.material) o.material.dispose();
+            });
+            b.mesh = null;
+            b.light = null;
+          }
           if (p === this.player) this.audio.pickup();
           break;
         }
@@ -1451,7 +1466,13 @@ export class Game {
       if (b.mesh && b.light) {
         const blink = Math.sin(this.time * (b.timer < 10 ? 20 : 9)) > 0 ? 1 : 0.15;
         b.light.material.color.setRGB(blink, blink * 0.16, 0.02);
-        if (b.timer < 10 && blink > 0.5 && Math.random() < 0.25) this.audio.seed();
+        // писк бомбы: ускоряется по мере приближения взрыва
+        this._beepT = (this._beepT || 0) - dt;
+        if (this._beepT <= 0) {
+          const fast = b.timer < 10;
+          this._beepT = fast ? 0.16 : (b.timer < 25 ? 0.5 : 1.0);
+          if (blink > 0.5) this.audio.bombBeep(fast ? 2 : 1);
+        }
       }
       if (b.timer <= 0) {
         this._bombExplode();
@@ -1490,7 +1511,6 @@ export class Game {
     p.f.hasBomb = false;
     b.pos.copy(p.pos);
     this._spawnBombMesh(p.pos);
-    this.audio.waveHorn();
     this.onEvent({ type: 'planted', site: site.key });
   }
 
