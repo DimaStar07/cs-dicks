@@ -1,8 +1,8 @@
-// Карты: сетка открытых прямоугольников -> стены, пол, навигация.
+﻿// Карты: сетка открытых прямоугольников -> стены, пол, навигация.
 // Мир 96x96 м, клетка 2 м. Стена — всё, что не входит ни в один открытый прямоугольник.
 
 import * as THREE from 'three';
-import { concreteMaterial, metalMaterial, paintedMaterial, stainTexture, glowSprite } from './textures.js';
+import { concreteMaterial, metalMaterial, paintedMaterial, stainTexture, glowSprite, plasterMaterial, brickMaterial, hieroglyphTexture, carpetTexture } from './textures.js';
 
 export const CELL = 2;
 export const MAP_HALF = 48;
@@ -98,6 +98,81 @@ const dust2 = {
     // CT spawn
     { t: 'crate', x: -22, z: -34, s: 1.6 },
     { t: 'door', x: -8, z: -30, w: 3.0, rot: 0 },
+    // --- детализация: песчаный город ---
+    // T spawn
+    { t: 'awning', x: 14, z: 29.6, w: 7, d: 2.6, rot: 0 },
+    { t: 'palm', x: -5, z: 44, s: 1.0 },
+    { t: 'palm', x: 25.5, z: 31, s: 0.9 },
+    { t: 'crateStack', x: 26, z: 37, s: 1.4 },
+    { t: 'lamp', x: 0, z: 29.3, rot: 0 },
+    { t: 'lamp', x: 18.5, z: 20, rot: 0 },
+    { t: 'sign', x: 18, z: 29, rot: 0, dir: 'right' },
+    { t: 'sack', x: -6.4, z: 32 },
+    { t: 'palette', x: 10, z: 44.5, s: 1.2 },
+    { t: 'banner', x: -7.6, z: 38, rot: Math.PI / 2, w: 1.6, h: 2.2 },
+    { t: 'crateStack', x: 4, z: 43, s: 1.3 },
+    // long A (коридор 12 м)
+    { t: 'awning', x: 34.4, z: 10, w: 5, d: 2.2, rot: Math.PI },
+    { t: 'banner', x: 25, z: 4, rot: -Math.PI / 2, w: 1.5, h: 2.1 },
+    { t: 'lamp', x: 34.5, z: 16, rot: Math.PI },
+    { t: 'pipe', x: 25.2, z: 18, len: 4.2, rot: Math.PI / 2 },
+    { t: 'rubble', x: 25.4, z: -9.5, s: 1.1 },
+    { t: 'sack', x: 35, z: -2 },
+    { t: 'palette', x: 25, z: 9, s: 1.0 },
+    { t: 'doorFrame', x: 29, z: 22, w: 3.4, rot: 0 },
+    // A site
+    { t: 'palm', x: 9.6, z: -38.6, s: 1.1 },
+    { t: 'stairs', x: 21, z: -35.9, w: 2.4, d: 1.2, h: 0.55 },
+    { t: 'banner', x: 23.4, z: -30, rot: -Math.PI / 2, w: 1.6, h: 2.3 },
+    { t: 'lamp', x: 23.5, z: -25, rot: Math.PI / 2 },
+    { t: 'crateStack', x: 13.5, z: -37, s: 1.3 },
+    { t: 'sack', x: 9.4, z: -31 },
+    { t: 'sign', x: 16.5, z: -21.5, rot: 0, dir: 'left' },
+    { t: 'carpet', x: 19, z: -28, w: 2.4, d: 3.2, rot: 0 },
+    { t: 'rubble', x: 23, z: -39, s: 1.0 },
+    // mid
+    { t: 'awning', x: -5.2, z: 8, w: 4, d: 1.8, rot: Math.PI / 2 },
+    { t: 'sign', x: 5, z: 18, rot: Math.PI / 2, dir: 'up' },
+    { t: 'pipe', x: -5.3, z: 2, len: 4.2, rot: Math.PI / 2 },
+    { t: 'lamp', x: 5.4, z: 10, rot: -Math.PI / 2 },
+    { t: 'rubble', x: 4.8, z: -20, s: 0.9 },
+    { t: 'banner', x: -5.5, z: -8, rot: Math.PI / 2, w: 1.4, h: 2.0 },
+    { t: 'palette', x: -4.8, z: 18, s: 0.9 },
+    // B site
+    { t: 'palm', x: -39, z: -33, s: 1.0 },
+    { t: 'palm', x: -15.4, z: -13.4, s: 0.9 },
+    { t: 'crateStack', x: -36, z: -28, s: 1.5 },
+    { t: 'sack', x: -16, z: -32.4 },
+    { t: 'awning', x: -28, z: -33.4, w: 6, d: 2.4, rot: 0 },
+    { t: 'lamp', x: -20, z: -33.4, rot: 0 },
+    { t: 'stairs', x: -30, z: -29.9, w: 2.4, d: 1.2, h: 0.55 },
+    { t: 'balcony', x: -39.6, z: -23, rot: Math.PI / 2, w: 3.4 },
+    { t: 'carpet', x: -39.94, z: -24, rot: Math.PI / 2, w: 1.8, h: 2.6, wall: true },
+    { t: 'banner', x: -24, z: -33.94, rot: 0, w: 1.6, h: 2.2 },
+    { t: 'sign', x: -29, z: -13.5, rot: 0, dir: 'down' },
+    // B tunnels
+    { t: 'awning', x: -40.4, z: 10, w: 5, d: 2.2, rot: Math.PI },
+    { t: 'lamp', x: -40.4, z: 16, rot: Math.PI },
+    { t: 'crateStack', x: -40.4, z: -4, s: 1.3 },
+    { t: 'pipe', x: -26.2, z: 20, len: 4.2, rot: Math.PI / 2 },
+    { t: 'rubble', x: -27.2, z: -6, s: 1.0 },
+    { t: 'palm', x: -40.4, z: 22.4, s: 0.9 },
+    { t: 'banner', x: -26.5, z: 6, rot: -Math.PI / 2, w: 1.5, h: 2.1 },
+    // CT spawn
+    { t: 'palm', x: -24, z: -44.4, s: 1.0 },
+    { t: 'crateStack', x: -10, z: -44.4, s: 1.4 },
+    { t: 'lamp', x: -8, z: -45.4, rot: 0 },
+    { t: 'sack', x: -25, z: -32 },
+    { t: 'banner', x: 2.6, z: -38, rot: -Math.PI / 2, w: 1.5, h: 2.1 },
+    { t: 'carpet', x: -15, z: -38, w: 2.6, d: 3.6, rot: 0 },
+    { t: 'sign', x: -22, z: -30.6, rot: Math.PI, dir: 'left' },
+    // коннектор CT -> B
+    { t: 'lamp', x: -31.6, z: -36, rot: Math.PI / 2 },
+    { t: 'pipe', x: -18.6, z: -30, len: 4.2, rot: Math.PI / 2 },
+    { t: 'rubble', x: -19, z: -37, s: 1.0 },
+    { t: 'banner', x: -25, z: -39.4, rot: 0, w: 1.5, h: 2.1 },
+    { t: 'crateStack', x: -19, z: -22, s: 1.3 },
+    { t: 'doorFrame', x: -29, z: -24, w: 3.4, rot: Math.PI / 2 },
   ],
   signs: [
     { text: 'A', x: 20, z: -30 },
@@ -170,6 +245,78 @@ const anubis = {
     { t: 'crate', x: 10, z: 32, s: 1.6 },
     { t: 'crate', x: -10, z: 32, s: 1.5 },
     { t: 'window', x: 0, z: 26, w: 3.4, sill: 1.1, top: 2.5 },
+    // --- детализация: египетский храм ---
+    // T spawn
+    { t: 'obelisk', x: -14.6, z: 40, s: 1.0 },
+    { t: 'obelisk', x: 16.6, z: 40, s: 1.0 },
+    { t: 'palm', x: -8, z: 43, s: 1.1 },
+    { t: 'palm', x: 12, z: 43, s: 1.0 },
+    { t: 'frieze', x: 1, z: 26.06, w: 9, rot: 0 },
+    { t: 'banner', x: -15.4, z: 30, rot: Math.PI / 2, w: 1.6, h: 2.4 },
+    { t: 'crateStack', x: 14, z: 28, s: 1.4 },
+    { t: 'frieze', x: -29.94, z: 27, w: 8, rot: Math.PI / 2 },
+    { t: 'palm', x: -28, z: 32.6, s: 0.9 },
+    { t: 'rubble', x: -7, z: 36, s: 1.0 },
+    // канал / мост
+    { t: 'bridge', x: 0, z: -2, w: 8.5, d: 3.0 },
+    { t: 'reeds', x: 5.2, z: 14, s: 1.0 },
+    { t: 'reeds', x: -5.2, z: 22, s: 0.9 },
+    { t: 'reeds', x: 5.2, z: 26, s: 0.9 },
+    { t: 'reeds', x: -5.2, z: 4, s: 0.8 },
+    { t: 'lamp', x: -5.7, z: -12, rot: Math.PI / 2 },
+    { t: 'frieze', x: 5.94, z: 20, w: 8, rot: -Math.PI / 2 },
+    { t: 'palm', x: -5.4, z: 30.5, s: 0.9 },
+    { t: 'rubble', x: 4.9, z: 8, s: 0.9 },
+    { t: 'colossus', x: -4.9, z: -14.5, s: 0.85 },
+    { t: 'colossus', x: 4.9, z: -14.5, s: 0.85 },
+    // храм A
+    { t: 'stairs', x: 27, z: -33.2, w: 2.6, d: 1.2, h: 0.55 },
+    { t: 'obelisk', x: 34.4, z: -40, s: 1.1 },
+    { t: 'obelisk', x: 12, z: -40, s: 1.1 },
+    { t: 'column', x: 34, z: -32 },
+    { t: 'column', x: 12, z: -21 },
+    { t: 'frieze', x: 23, z: -41.94, w: 14, rot: 0 },
+    { t: 'frieze', x: 35.94, z: -30, w: 12, rot: -Math.PI / 2 },
+    { t: 'frieze', x: 10.06, z: -30, w: 10, rot: Math.PI / 2 },
+    { t: 'banner', x: 26, z: -18.6, rot: 0, w: 1.7, h: 2.5 },
+    { t: 'palm', x: 34.4, z: -20.5, s: 1.0 },
+    { t: 'reeds', x: 34, z: -27, s: 0.9 },
+    { t: 'crateStack', x: 24, z: -39, s: 1.4 },
+    { t: 'lamp', x: 27, z: -39.4, rot: 0 },
+    { t: 'colossus', x: 18, z: -27.5, s: 0.8 },
+    { t: 'rubble', x: 15.4, z: -36, s: 1.0 },
+    // храм B
+    { t: 'stairs', x: -26, z: -27.3, w: 2.6, d: 1.2, h: 0.55 },
+    { t: 'obelisk', x: -38.4, z: -34, s: 1.1 },
+    { t: 'obelisk', x: -12, z: -34, s: 1.1 },
+    { t: 'column', x: -38, z: -18 },
+    { t: 'column', x: -12, z: -29 },
+    { t: 'frieze', x: -25, z: -35.94, w: 14, rot: 0 },
+    { t: 'frieze', x: -39.94, z: -25, w: 10, rot: Math.PI / 2 },
+    { t: 'frieze', x: -10.06, z: -26, w: 10, rot: -Math.PI / 2 },
+    { t: 'banner', x: -29.9, z: -9, rot: Math.PI / 2, w: 1.7, h: 2.5 },
+    { t: 'palm', x: -38.6, z: -15.4, s: 1.0 },
+    { t: 'colossus', x: -33, z: -14, s: 0.85 },
+    { t: 'crateStack', x: -34, z: -33, s: 1.4 },
+    { t: 'lamp', x: -31, z: -35.4, rot: 0 },
+    { t: 'rubble', x: -14.6, z: -20, s: 1.0 },
+    { t: 'reeds', x: -37, z: -31, s: 0.9 },
+    // B нижняя часть / запад
+    { t: 'frieze', x: -33.94, z: 8, w: 10, rot: Math.PI / 2 },
+    { t: 'palm', x: -14.6, z: 10, s: 1.0 },
+    { t: 'palm', x: -24, z: 17.4, s: 0.9 },
+    { t: 'reeds', x: -15, z: 2, s: 0.9 },
+    { t: 'banner', x: -33.4, z: 14, rot: Math.PI / 2, w: 1.6, h: 2.4 },
+    { t: 'rubble', x: -29, z: 12, s: 1.0 },
+    // CT spawn / коннектор
+    { t: 'obelisk', x: -8, z: -44, s: 1.0 },
+    { t: 'obelisk', x: 10, z: -44, s: 1.0 },
+    { t: 'frieze', x: 1, z: -45.94, w: 12, rot: 0 },
+    { t: 'palm', x: -9.4, z: -36, s: 1.0 },
+    { t: 'lamp', x: 11, z: -42, rot: Math.PI / 2 },
+    { t: 'crateStack', x: 9.4, z: -33.5, s: 1.4 },
+    { t: 'reeds', x: -9, z: -40, s: 0.9 },
+    { t: 'banner', x: 11.4, z: -40, rot: -Math.PI / 2, w: 1.6, h: 2.4 },
   ],
   signs: [
     { text: 'A', x: 24, z: -30 },
@@ -464,9 +611,28 @@ export function buildMap(scene, renderer, def) {
   const metalMat = metalMaterial({ seed: 21, repeat: [1, 1] });
   const crateMat = new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.85, metalness: 0.03 });
   const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.62), roughness: 0.8, metalness: 0.05, color: 0xb0a898 });
+  // материалы детализации: штукатурка, кирпич, дерево, ткань, камень, ковёр, иероглифы, лампа
+  const plasterMat = plasterMaterial({ seed: def.id === 'anubis' ? 14 : 4, base: def.wall, repeat: [1, 1] });
+  const brickMat = brickMaterial({
+    seed: 8,
+    base: def.id === 'anubis' ? [0.68, 0.54, 0.34] : [0.62, 0.34, 0.22],
+    mortar: def.id === 'anubis' ? [0.76, 0.68, 0.50] : [0.72, 0.64, 0.52],
+  });
+  const trimMat = paintedMaterial({ seed: 31, base: [def.wall[0] * 0.55, def.wall[1] * 0.54, def.wall[2] * 0.50], size: 256 });
+  const groundMat2 = concreteMaterial({ seed: 97, repeat: [1, 1], base: [def.ground[0] * 0.82, def.ground[1] * 0.8, def.ground[2] * 0.78], wet: false, streakAmount: 0.02 });
+  const clothRedMat = new THREE.MeshStandardMaterial({ color: 0x7d2a22, roughness: 0.92, metalness: 0.02, side: THREE.DoubleSide });
+  const clothSandMat = new THREE.MeshStandardMaterial({ color: 0xb89a6c, roughness: 0.94, metalness: 0.02, side: THREE.DoubleSide });
+  const clothBlueMat = new THREE.MeshStandardMaterial({ color: 0x2e4a63, roughness: 0.92, metalness: 0.02, side: THREE.DoubleSide });
+  const carpetMat = new THREE.MeshStandardMaterial({ map: carpetTexture(def.id === 'anubis' ? 1 : 0), roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide });
+  const hieroMat = new THREE.MeshStandardMaterial({ map: hieroglyphTexture(def.id === 'anubis' ? [0.80, 0.68, 0.44] : [0.72, 0.62, 0.44]), roughness: 0.9, metalness: 0.02 });
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xffe6b0, emissive: 0xffb45a, emissiveIntensity: 1.8, roughness: 0.4, metalness: 0.0 });
+  const palmMat = new THREE.MeshStandardMaterial({ color: 0x3f6a32, roughness: 0.9, metalness: 0.0 });
+  const sackMat = new THREE.MeshStandardMaterial({ color: 0x9c8560, roughness: 0.97, metalness: 0.0 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4a23a, roughness: 0.35, metalness: 0.75, envMapIntensity: 0.9 });
 
   // материалы карты складываем в один список — loadMap по нему всё освободит
-  const ownMaterials = [groundMat, wallMat, stoneMat, woodMat, metalMat, crateMat, crateMat2, skyMat];
+  const ownMaterials = [groundMat, wallMat, stoneMat, woodMat, metalMat, crateMat, crateMat2, skyMat,
+    plasterMat, brickMat, trimMat, groundMat2, clothRedMat, clothSandMat, clothBlueMat, carpetMat, hieroMat, lampMat, palmMat, sackMat, goldMat];
 
   // ----- пол -----
   const floorGeo = new THREE.PlaneGeometry(MAP_HALF * 2, MAP_HALF * 2);
@@ -502,29 +668,120 @@ export function buildMap(scene, renderer, def) {
     }
   }
   if (wallSpans.length) {
-    const geos = [];
-    for (const w of wallSpans) {
+    // Разбиваем пролёты на 3 группы материалов по зонам, чтобы стены не были одной серой массой.
+    const groups = [[], [], []];
+    const plinthGeos = [];
+    const corniceGeos = [];
+    wallSpans.forEach((w, idx) => {
+      const gx = -MAP_HALF + (w.start + w.len / 2) * CELL;
+      const gz = grid.cellCenter(w.j);
+      const cellHash = Math.abs(Math.round(gx * 0.13 + gz * 0.29));
+      let mi;
+      if (def.id === 'anubis') mi = (idx % 5 === 0) ? 1 : ((idx % 7 === 3) ? 0 : 2);
+      else mi = (idx % 4 === 0) ? 1 : ((idx % 6 === 2) ? 0 : 2);
+      mi = (mi + cellHash) % 3;
       const geo = new THREE.BoxGeometry(w.len * CELL, WALL_H, CELL);
-      geo.translate(-MAP_HALF + (w.start + w.len / 2) * CELL, WALL_H / 2, grid.cellCenter(w.j));
+      geo.translate(gx, WALL_H / 2, gz);
       worldUV(geo, 5);
-      geos.push(geo);
+      groups[mi].push(geo);
+      // плинтус (цоколь) и верхний карниз
+      const pg = new THREE.BoxGeometry(w.len * CELL, 0.34, CELL + 0.12);
+      pg.translate(gx, 0.17, gz);
+      worldUV(pg, 3);
+      plinthGeos.push(pg);
+      const cg = new THREE.BoxGeometry(w.len * CELL, 0.42, CELL + 0.22);
+      cg.translate(gx, WALL_H - 0.21, gz);
+      worldUV(cg, 3);
+      corniceGeos.push(cg);
+    });
+    const wallMats = [wallMat, plasterMat, brickMat];
+    for (let mi = 0; mi < 3; mi++) {
+      if (!groups[mi].length) continue;
+      const merged = mergeGeos(groups[mi]);
+      for (const g of groups[mi]) g.dispose();
+      const walls = new THREE.Mesh(merged, wallMats[mi]);
+      walls.castShadow = true;
+      walls.receiveShadow = true;
+      walls.frustumCulled = false;
+      root.add(walls);
     }
-    const merged = mergeGeos(geos);
-    for (const g of geos) g.dispose();
-    const walls = new THREE.Mesh(merged, wallMat);
-    walls.castShadow = true;
-    walls.receiveShadow = true;
-    walls.frustumCulled = false;
-    root.add(walls);
+    const mergeAndAdd = (geos, mat, shadow) => {
+      if (!geos.length) return;
+      const merged = mergeGeos(geos);
+      for (const g of geos) g.dispose();
+      const m = new THREE.Mesh(merged, mat);
+      m.castShadow = shadow;
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      root.add(m);
+    };
+    mergeAndAdd(plinthGeos, trimMat, false);
+    mergeAndAdd(corniceGeos, trimMat, true);
   }
 
   // ----- мелкие пропсы -----
   const props = [];
   const colliders = []; // для пуль/движения: {x,z,r} либо {x,z,hw,hd,h}
+  // материалы вывесок-указателей (кэш по тексту/направлению)
+  const signTexCache = new Map();
+  function signMaterial(text, dir) {
+    const key = text + '|' + dir;
+    if (signTexCache.has(key)) return signTexCache.get(key);
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const x2 = c.getContext('2d');
+    x2.fillStyle = '#2a2018'; x2.fillRect(0, 0, 256, 128);
+    x2.strokeStyle = '#c89a3c'; x2.lineWidth = 8; x2.strokeRect(6, 6, 244, 116);
+    x2.fillStyle = '#f0d9a0';
+    x2.font = 'bold 74px Arial';
+    x2.textAlign = 'center'; x2.textBaseline = 'middle';
+    const arrow = dir === 'left' ? '◄ ' : dir === 'up' ? '▲ ' : dir === 'down' ? '▼ ' : '► ';
+    x2.fillText(arrow + text, 128, 68);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.1 });
+    signTexCache.set(key, mat);
+    ownMaterials.push(mat);
+    return mat;
+  }
+  // склеивает набор боксов (в локальных координатах группы) в один меш
+  function mergedBoxMesh(list, mat) {
+    const geos = list.map(([w, h, d, x, y, z]) => {
+      const bg = new THREE.BoxGeometry(w, h, d);
+      bg.translate(x, y, z);
+      return bg;
+    });
+    const merged = mergeGeos(geos);
+    for (const gg of geos) gg.dispose();
+    const m = new THREE.Mesh(merged, mat);
+    m.castShadow = true; m.receiveShadow = true;
+    return m;
+  }
   for (const p of def.props || []) {
+    // Настенные пропсы (баннеры, фризы, фонари, ковры на стене) прибиваем к
+    // реальной поверхности стены: ищем ближайшую закрытую клетку позади
+    // пропса по нормали и подвигаем его вплотную, иначе они висят в воздухе.
+    if (p.t === 'banner' || p.t === 'frieze' || p.t === 'lamp' || (p.t === 'carpet' && p.wall)) {
+      const r = p.rot || 0;
+      const nx = Math.sin(r), nz = Math.cos(r); // нормаль «лицом в комнату»
+      const step = 0.05;
+      let hit = -1;
+      for (let t = 0; t <= 2.4; t += step) {
+        if (!grid.openAt(p.x - nx * t, p.z - nz * t)) { hit = t; break; }
+      }
+      if (hit > 0) {
+        const shift = hit - step + 0.04;
+        p.x += nx * shift;
+        p.z += nz * shift;
+      }
+    }
     const g = new THREE.Group();
     g.position.set(p.x, p.y || 0, p.z);
     const rot = Math.random() * Math.PI;
+    const GROT = p.rot || 0;
+    const setRot = () => { if (p.rot) g.rotation.y = p.rot; };
+    // поворот локальной точки (x,z) вокруг центра группы на p.rot
+    const loc = (lx, lz) => [p.x + lx * Math.cos(GROT) + lz * Math.sin(GROT), p.z - lx * Math.sin(GROT) + lz * Math.cos(GROT)];
     if (p.t === 'crate') {
       const s = p.s || 1.5;
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), p.y ? crateMat2 : crateMat);
@@ -599,7 +856,309 @@ export function buildMap(scene, renderer, def) {
         g.add(high);
       }
       colliders.push({ x: p.x, z: p.z, hw: w / 2, hd: 0.25, h: lowH });
+    } else if (p.t === 'crateStack') {
+      // стопка из 2-3 ящиков разного размера
+      const s = p.s || 1.4;
+      setRot();
+      const lg = new THREE.Group();
+      const a = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat);
+      a.position.set(0, s / 2, 0); a.castShadow = a.receiveShadow = true; lg.add(a);
+      const s2 = s * 0.72;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(s2, s2, s2), crateMat2);
+      b.position.set(s * 0.16, s + s2 / 2, -s * 0.12); b.rotation.y = 0.28; b.castShadow = b.receiveShadow = true; lg.add(b);
+      if ((p.s || 0) > 1.35) {
+        const s3 = s * 0.56;
+        const c3 = new THREE.Mesh(new THREE.BoxGeometry(s3, s3, s3), crateMat);
+        c3.position.set(-s * 0.62, s3 / 2, s * 0.46); c3.rotation.y = -0.2; c3.castShadow = true; c3.receiveShadow = true; lg.add(c3);
+      }
+      g.add(lg);
+      const [cx, cz] = loc(0.08 * s, -0.06 * s);
+      colliders.push({ x: cx, z: cz, hw: s * 0.62, hd: s * 0.62, h: s + s2, step: s + s2 });
+    } else if (p.t === 'sack') {
+      // мешок/тюк из песка
+      const lg = new THREE.Group();
+      for (let k = 0; k < 2; k++) {
+        const geo = new THREE.SphereGeometry(0.42, 8, 6);
+        geo.scale(1.15, 0.62, 0.82);
+        const m = new THREE.Mesh(geo, sackMat);
+        m.position.set(k ? 0.12 : -0.1, 0.26 + k * 0.02, k ? 0.34 : 0);
+        m.rotation.y = k ? 0.15 : -0.1;
+        m.castShadow = true; m.receiveShadow = true; lg.add(m);
+      }
+      g.add(lg);
+    } else if (p.t === 'palette') {
+      // деревянный поддон
+      const s = p.s || 1.1;
+      setRot();
+      g.add(mergedBoxMesh([
+        [s, 0.1, s * 0.9, 0, 0.16, 0],
+        [s, 0.1, 0.16, 0, 0.06, -s * 0.36],
+        [s, 0.1, 0.16, 0, 0.06, 0],
+        [s, 0.1, 0.16, 0, 0.06, s * 0.36],
+        [0.14, 0.1, s * 0.9, -s * 0.4, 0.11, 0],
+        [0.14, 0.1, s * 0.9, s * 0.4, 0.11, 0],
+      ], woodMat));
+    } else if (p.t === 'stairs') {
+      // ступени (низкие, с коллизией-ступенькой)
+      const w = p.w || 2.4, d = p.d || 1.2, h = p.h || 0.55;
+      setRot();
+      const n = 3;
+      const parts = [];
+      for (let k = 0; k < n; k++) {
+        const sh = h * ((k + 1) / n);
+        const sz = d * ((k + 1) / n);
+        parts.push([w, sh, sz, 0, sh / 2, -d / 2 + sz / 2]);
+      }
+      g.add(mergedBoxMesh(parts, stoneMat));
+      const [sx, sz] = loc(0, -d / 2 + d / 2);
+      colliders.push({ x: sx, z: sz, hw: w / 2, hd: d / 2, h });
+    } else if (p.t === 'ramp') {
+      // рампа-пандус: треугольная призма
+      const w = p.w || 2.4, d = p.d || 2.4, h = p.h || 0.55;
+      setRot();
+      const shape = new THREE.Shape();
+      shape.moveTo(-d / 2, 0); shape.lineTo(d / 2, 0); shape.lineTo(d / 2, h); shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false });
+      geo.rotateY(Math.PI / 2);
+      geo.translate(-w / 2, 0, 0);
+      worldUV(geo, 3);
+      const m = new THREE.Mesh(geo, stoneMat);
+      m.castShadow = true; m.receiveShadow = true;
+      g.add(m);
+      colliders.push({ x: p.x, z: p.z, hw: w / 2, hd: d / 2, h });
+    } else if (p.t === 'rubble') {
+      // куча камней/обломков
+      const s = p.s || 1.0;
+      const lg = new THREE.Group();
+      for (let k = 0; k < 4; k++) {
+        const r = (0.18 + (k % 2) * 0.12) * s;
+        const geo = new THREE.DodecahedronGeometry(r, 0);
+        const m = new THREE.Mesh(geo, k % 2 ? stoneMat : wallMat);
+        const a = k * 1.7;
+        m.position.set(Math.cos(a) * 0.42 * s, r * 0.6, Math.sin(a) * 0.42 * s);
+        m.rotation.set(k * 0.6, k * 1.1, k * 0.4);
+        m.castShadow = true; m.receiveShadow = true; lg.add(m);
+      }
+      g.add(lg);
+    } else if (p.t === 'pipe') {
+      // горизонтальная труба вдоль стены + крепления
+      const len = p.len || 4;
+      const geo = new THREE.CylinderGeometry(0.11, 0.11, len, 8);
+      geo.rotateZ(Math.PI / 2);
+      const m = new THREE.Mesh(geo, metalMat);
+      m.position.y = 3.1; m.castShadow = true; m.receiveShadow = true;
+      g.add(m);
+      for (const sx of [-len / 2 + 0.3, len / 2 - 0.3]) {
+        const br = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.26), trimMat);
+        br.position.set(sx, 3.1, 0.1); g.add(br);
+      }
+    } else if (p.t === 'awning') {
+      // навес/тент: наклонный полотнище на деревянных стойках
+      const w = p.w || 5, d = p.d || 2.2;
+      setRot();
+      const lg = new THREE.Group();
+      const tarp = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), p.mat === 'red' ? clothRedMat : clothSandMat);
+      tarp.position.set(0, 3.25, 0);
+      tarp.rotation.x = 0.16;
+      tarp.castShadow = true; tarp.receiveShadow = true; lg.add(tarp);
+      for (const sx of [-w / 2 + 0.18, w / 2 - 0.18]) {
+        const postGeo = new THREE.CylinderGeometry(0.07, 0.08, 3.2, 8);
+        const post = new THREE.Mesh(postGeo, woodMat);
+        post.position.set(sx, 1.6, -d / 2 + 0.2); post.castShadow = true; lg.add(post);
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, d), woodMat);
+        bar.position.set(sx, 3.2, 0); lg.add(bar);
+      }
+      g.add(lg);
+    } else if (p.t === 'banner') {
+      // ткань/баннер на стене
+      const w = p.w || 1.5, h = p.h || 2.1;
+      const mat = p.mat === 'blue' ? clothBlueMat : (p.mat === 'red' ? clothRedMat : clothSandMat);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      mesh.position.set(0, 2.55, 0.04);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      g.add(mesh);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, w + 0.3, 6), woodMat);
+      rod.rotation.z = Math.PI / 2; rod.position.set(0, 2.55 + h / 2 + 0.06, 0.06); g.add(rod);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.09, 0.06), goldMat);
+      trim.position.set(0, 2.55 - h / 2 + 0.06, 0.05); g.add(trim);
+    } else if (p.t === 'carpet') {
+      // ковёр: на полу или на стене
+      const w = p.w || 2.4, d = p.d || 3.2, h = p.h || 2.6;
+      setRot();
+      if (p.wall) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), carpetMat);
+        mesh.position.set(0, 1.55, 0.04);
+        mesh.castShadow = true; mesh.receiveShadow = true;
+        g.add(mesh);
+      } else {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.035, d), carpetMat);
+        mesh.position.set(0, 0.025, 0);
+        mesh.receiveShadow = true;
+        g.add(mesh);
+      }
+    } else if (p.t === 'lamp') {
+      // фонарь на кронштейне (только emissive-геометрия, без PointLight)
+      const lg = new THREE.Group();
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.5), metalMat);
+      arm.position.set(0, 3.55, 0.25); lg.add(arm);
+      const shade = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.24, 10, 1, true), metalMat);
+      shade.position.set(0, 3.5, 0.5); lg.add(shade);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), lampMat);
+      bulb.position.set(0, 3.38, 0.5); lg.add(bulb);
+      lg.add((() => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.06), metalMat); m.position.set(0, 3.55, 0.03); return m; })());
+      g.add(lg);
+    } else if (p.t === 'sign') {
+      // вывеска-указатель на столбе
+      let nearKey = 'A', nearD = Infinity;
+      for (const st of (def.sites || [])) {
+        const dd = Math.hypot(st.x - p.x, st.z - p.z);
+        if (dd < nearD) { nearD = dd; nearKey = st.key || st.text || 'A'; }
+      }
+      const mat = signMaterial(nearKey, p.dir || 'right');
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.65), mat);
+      board.position.set(0, 2.7, 0.03);
+      board.castShadow = true;
+      g.add(board);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.69, 0.05), woodMat);
+      back.position.set(0, 2.7, 0); g.add(back);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 3.0, 6), woodMat);
+      pole.position.set(0, 1.5, 0); pole.castShadow = true; g.add(pole);
+    } else if (p.t === 'palm') {
+      // пальма: ствол + пучок листьев
+      const s = p.s || 1.0;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.13 * s, 0.22 * s, 4.0 * s, 8), woodMat);
+      trunk.position.y = 2.0 * s; trunk.rotation.z = 0.06;
+      trunk.castShadow = true; trunk.receiveShadow = true;
+      g.add(trunk);
+      const leafGeo = new THREE.ConeGeometry(0.42 * s, 2.4 * s, 5);
+      leafGeo.scale(1, 1, 0.18);
+      for (let k = 0; k < 6; k++) {
+        const leaf = new THREE.Mesh(leafGeo, palmMat);
+        const a = (k / 6) * Math.PI * 2;
+        leaf.position.set(Math.cos(a) * 0.95 * s, 4.05 * s, Math.sin(a) * 0.95 * s);
+        leaf.rotation.order = 'YXZ';
+        leaf.rotation.y = -a + Math.PI / 2;
+        leaf.rotation.x = 1.18;
+        leaf.castShadow = true;
+        g.add(leaf);
+      }
+      const top = new THREE.Mesh(new THREE.SphereGeometry(0.26 * s, 8, 6), palmMat);
+      top.position.y = 4.05 * s; g.add(top);
+      colliders.push({ x: p.x, z: p.z, hw: 0.22, hd: 0.22, h: 4.0 * s });
+    } else if (p.t === 'reeds') {
+      // тростник у воды
+      const s = p.s || 1.0;
+      const lg = new THREE.Group();
+      for (let k = 0; k < 5; k++) {
+        const hgt = (1.0 + (k % 3) * 0.35) * s;
+        const st = new THREE.Mesh(new THREE.ConeGeometry(0.05 * s, hgt, 4), palmMat);
+        st.position.set(Math.cos(k * 2.1) * 0.22 * s, hgt / 2, Math.sin(k * 2.1) * 0.22 * s);
+        st.rotation.z = (k % 2 ? 0.1 : -0.08);
+        lg.add(st);
+      }
+      g.add(lg);
+    } else if (p.t === 'bridge') {
+      // каменный мост через канал: настил + бордюры + опоры
+      const w = p.w || 8.5, d = p.d || 3.0;
+      const lg = new THREE.Group();
+      const deck = mergedBoxMesh([
+        [w, 0.22, d, 0, 0.42, 0],
+        [w, 0.22, 0.26, 0, 0.66, -d / 2 + 0.13],
+        [w, 0.22, 0.26, 0, 0.66, d / 2 - 0.13],
+        [0.34, 0.5, d, -w / 2 + 0.17, 0.25, 0],
+        [0.34, 0.5, d, w / 2 - 0.17, 0.25, 0],
+      ], stoneMat);
+      lg.add(deck);
+      g.add(lg);
+      // настил моста приподнят над водой на 0.53, но коллизию не ставим — ходить по воде можно, мост декоративный
+    } else if (p.t === 'obelisk') {
+      // обелиск с золотой вершиной
+      const s = p.s || 1.0;
+      const base = mergedBoxMesh([
+        [1.1 * s, 0.4 * s, 1.1 * s, 0, 0.2 * s, 0],
+        [0.8 * s, 0.3 * s, 0.8 * s, 0, 0.55 * s, 0],
+      ], stoneMat);
+      g.add(base);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.26 * s, 0.42 * s, 3.4 * s, 4), stoneMat);
+      shaft.rotation.y = Math.PI / 4;
+      shaft.position.y = 0.7 * s + 1.7 * s;
+      shaft.castShadow = true; shaft.receiveShadow = true;
+      g.add(shaft);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.28 * s, 0.5 * s, 4), goldMat);
+      tip.rotation.y = Math.PI / 4;
+      tip.position.y = 0.7 * s + 3.4 * s + 0.25 * s;
+      tip.castShadow = true;
+      g.add(tip);
+      colliders.push({ x: p.x, z: p.z, hw: 0.55 * s, hd: 0.55 * s, h: 4.3 * s });
+    } else if (p.t === 'frieze') {
+      // иероглифическая полоса на стене
+      const w = p.w || 8;
+      setRot();
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.9), hieroMat);
+      mesh.position.set(0, 3.55, 0.055);
+      mesh.receiveShadow = true;
+      g.add(mesh);
+    } else if (p.t === 'colossus') {
+      // статуя-страж: постамент, тело, голова
+      const s = p.s || 0.85;
+      const lg = new THREE.Group();
+      lg.add(mergedBoxMesh([
+        [1.1 * s, 0.5 * s, 1.1 * s, 0, 0.25 * s, 0],
+        [0.7 * s, 1.9 * s, 0.6 * s, 0, 1.45 * s, 0],
+        [0.86 * s, 0.5 * s, 0.5 * s, 0, 1.75 * s, 0],
+        [0.5 * s, 0.55 * s, 0.5 * s, 0, 2.68 * s, 0],
+      ], stoneMat));
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.4 * s, 0.42 * s, 0.46 * s), goldMat);
+      head.position.set(0, 2.66 * s, 0.02 * s);
+      head.castShadow = true;
+      lg.add(head);
+      g.add(lg);
+      colliders.push({ x: p.x, z: p.z, hw: 0.55 * s, hd: 0.55 * s, h: 3.0 * s });
+    } else if (p.t === 'doorFrame') {
+      // декоративная деревянная дверная рама с притолокой и створками по бокам
+      const w = p.w || 3.2, h = 2.7;
+      setRot();
+      const lg = new THREE.Group();
+      lg.add(mergedBoxMesh([
+        [0.22, h, 0.28, -w / 2 + 0.11, h / 2, 0],
+        [0.22, h, 0.28, w / 2 - 0.11, h / 2, 0],
+        [w + 0.3, 0.26, 0.34, 0, h - 0.13, 0],
+        [0.5, 1.9, 0.1, -w / 2 + 0.39, 0.98, 0],
+        [0.5, 1.9, 0.1, w / 2 - 0.39, 0.98, 0],
+      ], woodMat));
+      g.add(lg);
+    } else if (p.t === 'balcony') {
+      // балкон: плита, перила, стойки (на стене)
+      const w = p.w || 3.4;
+      setRot();
+      const lg = new THREE.Group();
+      lg.add(mergedBoxMesh([
+        [w, 0.16, 0.9, 0, 3.3, 0.45],
+        [w, 0.2, 0.14, 0, 0, 0],
+        [w, 0.1, 0.1, 0, 3.95, 0.88],
+        [0.1, 0.8, 0.1, -w / 2 + 0.06, 3.6, 0.88],
+        [0.1, 0.8, 0.1, w / 2 - 0.06, 3.6, 0.88],
+      ], woodMat));
+      g.add(lg);
+    } else if (p.t === 'step') {
+      // одиночная ступень-порог
+      const w = p.w || 2, d = p.d || 0.8, h = p.h || 0.18;
+      setRot();
+      g.add(mergedBoxMesh([[w, h, d, 0, h / 2, 0]], stoneMat));
+      colliders.push({ x: p.x, z: p.z, hw: w / 2, hd: d / 2, h });
+    } else if (p.t === 'arch') {
+      // декоративная арка: две опоры и перемычка (проход свободен, опоры не в проходе)
+      const w = p.w || 3, h = p.h || 3.4;
+      setRot();
+      const lg = new THREE.Group();
+      lg.add(mergedBoxMesh([
+        [0.34, h, 0.5, -w / 2 + 0.17, h / 2, 0],
+        [0.34, h, 0.5, w / 2 - 0.17, h / 2, 0],
+        [w, 0.36, 0.55, 0, h - 0.18, 0],
+      ], stoneMat));
+      g.add(lg);
     }
+    if (p.rot) setRot();
     root.add(g);
     props.push(g);
   }

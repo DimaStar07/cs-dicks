@@ -1,5 +1,5 @@
-// Бойцы: «человечки-члены». Жёлтые — террористы, синие — спецназ.
-// Модель процедурная: ствол-торс, головка, «яйца» вместо бёдер, руки и ноги.
+// Бойцы — буквально антропоморфные члены. Жёлтые — террористы, синие — спецназ.
+// Модель процедурная: ствол-латhe, головка с венчиком и уретрой, яйца-основание, руки-капсулы.
 
 import * as THREE from 'three';
 
@@ -65,7 +65,12 @@ export function makeBodyMaterials(team) {
   const pupil = new THREE.MeshStandardMaterial({ color: 0x0a0c0e, roughness: 0.1 });
   const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.4, metalness: 0.8 });
   const cloth = new THREE.MeshStandardMaterial({ color: T.bodyDark, roughness: 0.9, metalness: 0.0 });
-  return { body, bodyDark, skin, eye, pupil, metal, cloth };
+  const visor = new THREE.MeshPhysicalMaterial({
+    color: T.bodyDark, roughness: 0.12, metalness: 0.35,
+    clearcoat: 1.0, clearcoatRoughness: 0.08,
+  });
+  const slit = new THREE.MeshStandardMaterial({ color: 0x3a2418, roughness: 0.85, metalness: 0.0 });
+  return { body, bodyDark, skin, eye, pupil, metal, cloth, visor, slit };
 }
 
 export class Fighter {
@@ -124,121 +129,119 @@ export class Fighter {
     g.add(base);
     this.base = base;
 
-    // ---- «яйца» (таз) ----
-    for (const side of [-1, 1]) {
-      const b = sphere(0.30, M.bodyDark, 1.0, 0.92, 1.0);
-      b.position.set(side * 0.24, 0.52, -0.02);
-      base.add(b);
-    }
-
-    // ---- ноги ----
+    // ---- яйца-основание: на них персонаж стоит ----
     this.legs = [];
     for (const side of [-1, 1]) {
-      const hip = new THREE.Group();
-      hip.position.set(side * 0.19, 0.52, 0);
-      const thigh = capsule(0.13, 0.34, M.body);
-      thigh.position.y = -0.22;
-      hip.add(thigh);
-      const knee = new THREE.Group();
-      knee.position.y = -0.46;
-      const shin = capsule(0.105, 0.34, M.skin);
-      shin.position.y = -0.21;
-      knee.add(shin);
-      const ankle = new THREE.Group();
-      ankle.position.y = -0.42;
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.12, 0.36), M.cloth);
-      foot.position.set(0, -0.05, 0.09);
-      foot.castShadow = true;
-      ankle.add(foot);
-      knee.add(ankle);
-      hip.add(knee);
-      base.add(hip);
-      this.legs.push({ hip, knee, ankle, side });
+      const ball = new THREE.Group();
+      ball.position.set(side * 0.25, 0.30, -0.02);
+      const b = sphere(0.30, M.bodyDark, 1.0, 0.95, 1.02);
+      ball.add(b);
+      base.add(ball);
+      // legs оставлен для совместимости: ссылки на «ноги»-шары (hip/knee/ankle)
+      this.legs.push({ hip: ball, knee: ball, ankle: ball, side });
     }
 
-    // ---- торс-ствол ----
+    // ---- ствол (shaft) ----
     const torso = new THREE.Group();
-    torso.position.y = 0.55;
+    torso.position.y = 0.15;
     base.add(torso);
     this.torso = torso;
 
     const pts = [];
     const prof = [
-      [0.28, 0.00], [0.335, 0.12], [0.345, 0.28], [0.335, 0.44],
-      [0.315, 0.62], [0.30, 0.78], [0.285, 0.90],
+      [0.20, 0.00], [0.275, 0.08], [0.305, 0.18], [0.295, 0.34],
+      [0.270, 0.54], [0.250, 0.76], [0.238, 0.98], [0.236, 1.18],
+      [0.245, 1.30], [0.255, 1.38],
     ];
-    for (const [r, y] of prof) pts.push(new THREE.Vector2(r, y * 0.92));
+    for (const [r, y] of prof) pts.push(new THREE.Vector2(r, y));
     const shaft = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), M.body);
-    shaft.scale.z = 0.9;
+    shaft.scale.z = 0.92;
+    // лёгкий изгиб ствола (небольшой наклон вперёд)
+    shaft.rotation.x = 0.035;
     shaft.castShadow = true;
     shaft.receiveShadow = true;
     torso.add(shaft);
 
-    // головка-«шлем»
+    // ---- головка (glans) с венчиком и уретрой ----
     const head = new THREE.Group();
-    head.position.y = 0.86;
+    head.position.y = 1.24;
+    head.rotation.x = 0.035;
     torso.add(head);
     this.head = head;
-    const glans = sphere(0.30, M.skin, 1.0, 1.06, 1.0);
-    glans.position.y = 0.16;
+
+    const glans = sphere(0.30, M.skin, 1.0, 1.05, 1.0);
+    glans.position.y = 0.14;
     head.add(glans);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.255, 0.045, 10, 24), M.bodyDark);
+
+    // выраженный венчик (torus) под головкой
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.265, 0.058, 10, 24), M.bodyDark);
     rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.02;
+    rim.position.y = -0.025;
+    rim.castShadow = true;
+    rim.receiveShadow = true;
     head.add(rim);
-    // лицо: глаза и рот (всегда смотрит вперёд, +Z)
-    for (const side of [-1, 1]) {
-      const white = sphere(0.062, M.eye, 1, 1.15, 0.55);
-      white.position.set(side * 0.105, 0.19, 0.235);
-      head.add(white);
-      const pup = sphere(0.032, M.pupil, 1, 1.3, 0.5);
-      pup.position.set(side * 0.105, 0.19, 0.285);
-      head.add(pup);
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.028, 0.04), M.bodyDark);
-      brow.position.set(side * 0.108, 0.27, 0.25);
-      brow.rotation.z = side * -0.22;
-      head.add(brow);
-    }
-    const mouth = sphere(0.075, M.pupil, 1.3, 0.45, 0.4);
-    mouth.position.set(0, 0.055, 0.265);
-    head.add(mouth);
 
-    // каска/шапка у спецназа
+    // щель-уретра на самом верху
+    const slit = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.13, 4, 8), M.slit);
+    slit.rotation.x = Math.PI / 2;
+    slit.rotation.z = Math.PI / 2;
+    slit.position.set(0, 0.335, 0.065);
+    slit.scale.set(1, 0.55, 1);
+    head.add(slit);
+
+    // экипировка головки: CT — тактическая каска с визором и ремешком, T — бандана
     if (team === 'ct') {
-      const helm = new THREE.Mesh(new THREE.SphereGeometry(0.315, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), M.metal);
-      helm.position.y = 0.23;
+      const helm = new THREE.Mesh(
+        new THREE.SphereGeometry(0.322, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        M.metal,
+      );
+      helm.position.y = 0.14;
       helm.castShadow = true;
+      helm.receiveShadow = true;
       head.add(helm);
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.035, 8, 22), M.accentMat || M.metal);
-      band.rotation.x = Math.PI / 2;
-      band.position.y = 0.19;
-      head.add(band);
+      // визор спереди
+      const visor = new THREE.Mesh(
+        new THREE.SphereGeometry(0.328, 18, 10, -Math.PI * 0.42, Math.PI * 0.84, Math.PI * 0.28, Math.PI * 0.24),
+        M.visor,
+      );
+      visor.position.y = 0.10;
+      head.add(visor);
+      // ремешок вокруг головки
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.03, 8, 22), M.cloth);
+      strap.rotation.x = Math.PI / 2;
+      strap.position.y = 0.035;
+      head.add(strap);
     } else {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.04, 8, 22), M.bodyDark);
+      // бандана-повязка и узелок сзади
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.298, 0.048, 8, 22), M.bodyDark);
       band.rotation.x = Math.PI / 2;
-      band.position.y = 0.18;
+      band.position.y = 0.05;
+      band.castShadow = true;
       head.add(band);
+      const knot = sphere(0.07, M.bodyDark, 1.1, 0.9, 0.8);
+      knot.position.set(0, 0.05, -0.30);
+      head.add(knot);
     }
 
-    // ---- руки ----
+    // ---- короткие руки-капсулы по бокам ствола ----
     this.arms = [];
     for (const side of [-1, 1]) {
       const shoulder = new THREE.Group();
-      shoulder.position.set(side * 0.30, 0.62, 0);
+      shoulder.position.set(side * 0.26, 0.78, 0.02);
       shoulder.rotation.z = side * 0.16;
-      const delt = sphere(0.115, M.body, 1, 1, 1);
+      const delt = sphere(0.105, M.body, 1, 1, 1);
       shoulder.add(delt);
-      const upper = capsule(0.095, 0.24, M.body);
-      upper.position.y = -0.16;
+      const upper = capsule(0.085, 0.22, M.body);
+      upper.position.y = -0.15;
       shoulder.add(upper);
       const elbow = new THREE.Group();
-      elbow.position.y = -0.30;
-      const fore = capsule(0.08, 0.24, M.skin);
-      fore.position.y = -0.15;
+      elbow.position.y = -0.28;
+      const fore = capsule(0.072, 0.22, M.skin);
+      fore.position.y = -0.14;
       elbow.add(fore);
       const wrist = new THREE.Group();
-      wrist.position.y = -0.29;
-      const hand = sphere(0.088, M.skin, 0.9, 1.15, 0.7);
+      wrist.position.y = -0.27;
+      const hand = sphere(0.082, M.skin, 0.9, 1.15, 0.7);
       hand.position.y = -0.06;
       wrist.add(hand);
       elbow.add(wrist);
@@ -249,7 +252,7 @@ export class Fighter {
 
     // ---- оружие в руках ----
     const wHolder = new THREE.Group();
-    wHolder.position.set(0.30, 0.30, 0.34);
+    wHolder.position.set(0.28, 0.68, 0.34);
     torso.add(wHolder);
     this.weaponHolder = wHolder;
 
@@ -288,6 +291,7 @@ export class Fighter {
     M.bodyDark.color.setHex(T.bodyDark);
     M.skin.color.setHex(T.skin);
     M.cloth.color.setHex(T.bodyDark);
+    if (M.visor) M.visor.color.setHex(T.bodyDark);
     if (M.body.sheenColor) M.body.sheenColor.setHex(T.accent);
     if (this.ring && this.ring.material) this.ring.material.color.setHex(T.ring);
   }
@@ -401,15 +405,18 @@ export class Fighter {
     this.group.rotation.y = this.yaw;
 
     const crouchK = this.crouch;
-    this.base.position.y = -crouchK * 0.62;
+    this.base.position.y = -crouchK * 0.42;
     this.base.rotation.x = crouchK * 0.12;
 
-    this.legs[0].hip.rotation.x = s * amp;
-    this.legs[1].hip.rotation.x = -s * amp;
-    this.legs[0].knee.rotation.x = Math.max(0, -s) * 1.1;
-    this.legs[1].knee.rotation.x = Math.max(0, s) * 1.1;
-    this.legs[0].ankle.rotation.x = -Math.max(0, -s) * 0.35;
-    this.legs[1].ankle.rotation.x = -Math.max(0, s) * 0.35;
+    // яйца-основание: лёгкое переваливание при ходьбе
+    const sway = Math.min(0.35, sp * 0.05);
+    const l0 = this.legs[0], l1 = this.legs[1];
+    l0.hip.position.y = 0.30 + Math.max(0, Math.sin(this.walkPhase)) * 0.02 * sway;
+    l1.hip.position.y = 0.30 + Math.max(0, -Math.sin(this.walkPhase)) * 0.02 * sway;
+    l0.hip.rotation.z = -s * sway * 0.35;
+    l1.hip.rotation.z = -s * sway * 0.35;
+    l0.hip.rotation.x = c * sway * 0.2;
+    l1.hip.rotation.x = -c * sway * 0.2;
 
     // руки: правая «держит» оружие у груди, левая поддерживает
     const aimPitch = Math.max(-0.9, Math.min(0.9, this.pitch));
@@ -422,9 +429,13 @@ export class Fighter {
     this.arms[1].elbow.rotation.x = 0.95 + rec * 0.3;
 
     this.weaponHolder.rotation.x = aimPitch;
-    this.head.rotation.x = aimPitch * 0.35;
-    this.torso.rotation.z = Math.sin(this.walkPhase * 0.5) * 0.03;
-    this.torso.rotation.y = s * 0.06 * (sp > 0.4 ? 1 : 0);
+    this.weaponHolder.position.z = 0.34 - rec * 0.12;
+    this.head.rotation.x = 0.035 + aimPitch * 0.35;
+    // ствол покачивается при ходьбе (маятник)
+    const bobSway = sp > 0.4 ? 1 : 0;
+    this.torso.rotation.z = Math.sin(this.walkPhase * 0.5) * 0.055 * (0.4 + bobSway * 0.6);
+    this.torso.rotation.x = -crouchK * 0.10 + s * 0.02 * bobSway;
+    this.torso.rotation.y = s * 0.08 * bobSway;
 
     this.recoilT = Math.max(0, this.recoilT - dt * 6);
 
@@ -472,6 +483,12 @@ export class Fighter {
         for (const m of ms) m.dispose();
       }
     });
+    // материалы, не попавшие в модель (например, visor у T), тоже освобождаем
+    if (this.mats) {
+      for (const m of Object.values(this.mats)) {
+        if (m && m.dispose && !m.userData?.shared) m.dispose();
+      }
+    }
   }
 }
 
