@@ -1132,10 +1132,17 @@ export class Game {
     const w = p.weapon;
     const eye = p.eye;
     const dir = p.aimDir();
-    // дрожание рук
+    // дрожание рук: разброс у каждого оружия свой (w.spread),
+    // присед сильно сжимает конус (до 0.32 от стоячего), движение/прыжок расширяют
     const moving = Math.hypot(p.f.vel.x, p.f.vel.z);
     const heat = p.spreadHeat;
-    const spread = (w.spread || 0.01) * (1 + heat * 2.6) * (1 + moving * 0.22) * (p.scoped ? 0.25 : 1) * (p.f.onGround ? 1 : 1.9);
+    const crouchK = Math.max(0, Math.min(1, p.f.crouch || 0));
+    const spread = (w.spread || 0.01)
+      * (1 + heat * 2.6)
+      * (1 + moving * 0.22)
+      * (p.scoped ? 0.25 : 1)
+      * (p.f.onGround ? 1 : 1.9)
+      * (1 - 0.68 * crouchK);
     const pellets = w.pellets || 1;
 
     if (w.slot === 'knife') {
@@ -1173,7 +1180,9 @@ export class Game {
       const d = this._tmpDir.copy(dir);
       this._tmpB.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(spread);
       d.add(this._tmpB).normalize();
-      const res = this._castShot(p, eye, d, w.range || 60);
+      // пуля летит через всю карту (96×96, диагональ ~136 м) — прострел полный;
+      // падение урона по дистанции считается отдельно в _castShot через w.range
+      const res = this._castShot(p, eye, d, 220);
       if (res.hit) { hitAny = true; if (res.head) headHit = true; }
       this.effects.tracer(muzzle, res.point, 0.055, 0.9);
     }
@@ -1863,7 +1872,13 @@ export class Game {
       alive: p ? p.alive : false,
       blind: p ? p.blind : 0,
       scoped: p ? p.scoped : 0,
-      spread: p ? Math.min(1, p.spreadHeat / 3 + Math.min(1, Math.hypot(p.f.vel.x, p.f.vel.z) / 5) * 0.45) : 0,
+      // прицел показывает реальный разброс текущего оружия: свой у каждого
+      // ствола, растёт от очереди/бега, сжимается в приседе
+      spread: p ? Math.min(2.2, ((p.weapon && p.weapon.spread) || 0.01) * 55
+        * (1 + p.spreadHeat * 0.9)
+        * (1 + Math.min(1, Math.hypot(p.f.vel.x, p.f.vel.z) / 5) * 0.6)
+        * (1 - 0.68 * Math.max(0, Math.min(1, p.f.crouch || 0)))
+        * (p.scoped ? 0.25 : 1)) : 0,
       spectating: p && !p.alive && this.spectate ? this.spectate.name : null,
       bomb: bombInfo,
       kills: p ? p.f.kills : 0,
