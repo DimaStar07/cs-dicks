@@ -1127,7 +1127,12 @@ export class Game {
       const d = eye.distanceTo(this.player.eye);
       let vol = Math.max(0.12, 1 - d / 40);
       if (!this.map.grid.lineOfSight(eye.x, eye.z, this.player.pos.x, this.player.pos.z)) vol *= 0.45;
-      this.audio.seed(vol, w);
+      // стерео: слева/справа относительно взгляда игрока
+      const pyaw = this.player.input.yaw;
+      const rx = Math.cos(pyaw), rz = -Math.sin(pyaw);
+      const dx = eye.x - this.player.pos.x, dz = eye.z - this.player.pos.z;
+      const pan = Math.max(-0.8, Math.min(0.8, (dx * rx + dz * rz) / (Math.hypot(dx, dz) + 0.001)));
+      this.audio.seed(vol, w, pan);
     }
     // трассер
     this._tmpA.copy(muzzle).addScaledVector(dir, 1.2);
