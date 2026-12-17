@@ -274,6 +274,21 @@ export class Game {
     this.onState = opts.onState || (() => {});
 
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    // Защита от потери WebGL-контекста и от ошибок рендера: без этого при
+    // context lost / исчерпании памяти браузер просто вешает страницу.
+    const gl = this.renderer.getContext && this.renderer.getContext();
+    if (gl && gl.canvas) {
+      gl.canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        this.contextLost = true;
+        this.onEvent({ type: 'glLost' });
+      }, false);
+      gl.canvas.addEventListener('webglcontextrestored', () => {
+        this.contextLost = false;
+        this.onEvent({ type: 'glRestored' });
+      }, false);
+    }
+    this.contextLost = false;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : 1.35));
     this.renderer.shadowMap.enabled = this.quality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -1764,14 +1779,24 @@ export class Game {
 
   // ---------------------------------------------------------------- рендер
   render() {
-    this.effects.render();
-    this.renderer.clear();
-    this.renderer.render(this.scene, this.camera);
-    if (this.viewModelRoot && this.viewModelRoot.visible) {
-      this.renderer.autoClear = false;
-      this.renderer.clearDepth();
-      this.renderer.render(this.viewScene, this.viewCamera);
-      this.renderer.autoClear = true;
+    // при потерянном WebGL-контексте не даём рендерить, чтобы не сыпать ошибками
+    if (this.contextLost) return;
+    try {
+      this.effects.render();
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+      if (this.viewModelRoot && this.viewModelRoot.visible) {
+        this.renderer.autoClear = false;
+        this.renderer.clearDepth();
+        this.renderer.render(this.viewScene, this.viewCamera);
+        this.renderer.autoClear = true;
+      }
+    } catch (e) {
+      // одна ошибка рендера не должна ронять игру: логируем и продолжаем
+      if (!this._renderErrLogged) {
+        this._renderErrLogged = true;
+        console.error('[render]', e);
+      }
     }
     if (this.onFrame) this.onFrame(this);
   }
