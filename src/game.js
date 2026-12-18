@@ -641,8 +641,9 @@ export class Game {
     // на каждой новой карте остаётся до 60 «мусорных» кругов (утечка)
     for (const d of this.decals) {
       this.scene.remove(d);
-      if (d.geometry) d.geometry.dispose();
-      if (d.material) d.material.dispose();
+      // геометрия и материалы декалей общие (пул) — не dispose'им
+      if (d.geometry && !d.geometry.userData?.shared) d.geometry.dispose();
+      if (d.material && !d.material.userData?.shared) d.material.dispose();
     }
     this.decals.length = 0;
   }
@@ -813,12 +814,20 @@ export class Game {
     this.projectiles.length = 0;
     this.effects.clear();
     this.smokes.length = 0;
+    // выпавшее за прошлый раунд оружие убираем вместе с мешами
+    if (this.pickupQueue) {
+      for (const it of this.pickupQueue) {
+        if (it.mesh) { this.scene.remove(it.mesh); this._disposeObjGroup(it.mesh); }
+      }
+      this.pickupQueue.length = 0;
+    }
     for (const d of this.decals) {
       this.scene.remove(d);
-      d.geometry?.dispose();
-      d.material?.dispose();
+      if (d.geometry && !d.geometry.userData?.shared) d.geometry.dispose();
+      if (d.material && !d.material.userData?.shared) d.material.dispose();
     }
     this.decals.length = 0;
+    this.damageTexts.length = 0;
     this.roundKills.length = 0;
 
     this.onEvent({ type: 'roundStart', round: m.round, team: m.team });
@@ -949,8 +958,12 @@ export class Game {
     // боты
     for (const b of this.bots) if (b.controller) b.controller.think(dt);
 
-    // движение паунов
-    for (const p of this.pawns) if (p.alive) this._movePawn(p, dt);
+    // движение паунов; мёртвые — анимация падения тела
+    for (const p of this.pawns) {
+      if (p.alive) this._movePawn(p, dt);
+      else p.f.updateDead(dt);
+    }
+    this._updatePickups(dt);
 
     // бомба
     this._updateBomb(dt);
@@ -1002,7 +1015,9 @@ export class Game {
     inp.forward = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
     inp.right = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
     inp.jump = k.has('Space');
-    inp.crouch = k.has('ControlLeft') || k.has('KeyC') || k.has('ShiftRight');
+    // Ctrl — точное прицеливание (присед + сведение прицела в точку), C/ShiftRight — обычный присед
+    inp.aimFocus = k.has('ControlLeft') || k.has('ControlRight');
+    inp.crouch = inp.aimFocus || k.has('KeyC') || k.has('ShiftRight');
     inp.walk = k.has('ShiftLeft');
     inp.fire = this.input.mouseDown && this.match.phase !== 'buy';
     inp.alt = this.input.mouse2;
@@ -1241,12 +1256,16 @@ export class Game {
     const moving = Math.hypot(p.f.vel.x, p.f.vel.z);
     const heat = p.spreadHeat;
     const crouchK = Math.max(0, Math.min(1, p.f.crouch || 0));
+    // точное прицеливание на Ctrl: разброс сжимается почти в точку (как «одна точка»),
+    // при этом бег/прыжок всё равно не дают идеальной точности
+    const focus = p.input.aimFocus ? 1 : 0;
     const spread = (w.spread || 0.01)
-      * (1 + heat * 2.6)
-      * (1 + moving * 0.22)
+      * (1 + heat * (focus ? 1.2 : 2.6))
+      * (1 + moving * (focus ? 0.1 : 0.22))
       * (p.scoped ? 0.25 : 1)
-      * (p.f.onGround ? 1 : 1.9)
-      * (1 - 0.68 * crouchK);
+      * (p.f.onGround ? 1 : (focus ? 1.3 : 1.9))
+      * (1 - (focus ? 0.9 : 0.68) * crouchK)
+      * (focus && p.input.forward === 0 && p.input.right === 0 ? 0.35 : 1);
     const pellets = w.pellets || 1;
 
     if (w.slot === 'knife') {
@@ -1550,9 +1569,91 @@ export class Game {
       this.bomb.carrier = null;
       this._spawnBombMesh(target.pos);
     }
-    // выпавшее оружие — упрощённо: подбор ботом
-    if (target.primary) {
-      this.pickupQueue.push({ key: target.primary, pos: target.pos.clone(), t: this.time });
+    // выпавшее оружие — лежит на земле, подбирается живыми (кто ближе)
+    if (target.primary) this._dropWeapon(target.primary, target.pos);
+  }
+
+  _disposeObjGroup(root) {
+    if (!root) return;
+    root.traverse((o) => {
+      if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
+      if (o.material) {
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of ms) {
+          if (m.userData?.shared) continue;
+          for (const k of Object.keys(m)) {
+            const v = m[k];
+            if (v && v.isTexture && !v.userData?.shared) v.dispose();
+          }
+          m.dispose();
+        }
+      }
+    });
+  }
+
+  /** Уронить основное оружие убитого: модель на земле + запись в очереди подбора. */
+  _dropWeapon(key, pos) {
+    if (!key || !this.pickupQueue) return;
+    // чистим самые старые, чтобы очередь не росла бесконечно
+    while (this.pickupQueue.length >= 10) {
+      const old = this.pickupQueue.shift();
+      if (old.mesh) { this.scene.remove(old.mesh); this._disposeObjGroup(old.mesh); }
+    }
+    let mesh = null;
+    try {
+      mesh = buildWorldWeapon(key);
+      mesh.position.set(pos.x, 0.16, pos.z);
+      mesh.rotation.set(0, Math.random() * 6.28, Math.PI / 2);
+      mesh.scale.setScalar(1.0);
+      mesh.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
+      this.scene.add(mesh);
+    } catch { mesh = null; }
+    this.pickupQueue.push({ key, pos: pos.clone(), t: this.time, mesh });
+  }
+
+  _updatePickups(dt) {
+    if (!this.pickupQueue || !this.pickupQueue.length) return;
+    for (let i = this.pickupQueue.length - 1; i >= 0; i--) {
+      const it = this.pickupQueue[i];
+      // оружие лежит 25 секунд, потом исчезает
+      if (this.time - it.t > 25) {
+        if (it.mesh) { this.scene.remove(it.mesh); this._disposeObjGroup(it.mesh); }
+        this.pickupQueue.splice(i, 1);
+        continue;
+      }
+      // подбирает ближайший живой паун (кроме стоящих в закупке)
+      if (this.match && this.match.phase === 'buy') continue;
+      let who = null, best = 1.35;
+      for (const p of this.pawns) {
+        if (!p.alive) continue;
+        const d = Math.hypot(p.pos.x - it.pos.x, p.pos.z - it.pos.z);
+        if (d < best) {
+          // берёт, если нет своей основной или она дешевле лежащей
+          const cur = p.primary ? (WEAPONS[p.primary]?.price || 0) : -1;
+          const nw = WEAPONS[it.key]?.price || 0;
+          if (cur < nw) { best = d; who = p; }
+        }
+      }
+      if (who) {
+        if (who.primary && who.primary !== it.key) {
+          // старая пушка остаётся лежать на том же месте
+          const oldKey = who.primary;
+          who.giveWeapon(it.key);
+          if (it.mesh) { this.scene.remove(it.mesh); this._disposeObjGroup(it.mesh); it.mesh = null; }
+          this.pickupQueue.splice(i, 1);
+          if (oldKey && oldKey !== it.key) {
+            const pm = buildWorldWeapon(oldKey);
+            pm.position.set(it.pos.x, 0.16, it.pos.z);
+            pm.rotation.set(0, who.input.yaw, Math.PI / 2);
+            this.scene.add(pm);
+            this.pickupQueue.push({ key: oldKey, pos: it.pos.clone(), t: this.time, mesh: pm });
+          }
+        } else {
+          who.giveWeapon(it.key);
+          if (it.mesh) { this.scene.remove(it.mesh); this._disposeObjGroup(it.mesh); it.mesh = null; }
+          this.pickupQueue.splice(i, 1);
+        }
+      }
     }
   }
 
@@ -1993,12 +2094,13 @@ export class Game {
       blind: p ? p.blind : 0,
       scoped: p ? p.scoped : 0,
       // прицел показывает реальный разброс текущего оружия: свой у каждого
-      // ствола, растёт от очереди/бега, сжимается в приседе
-      spread: p ? Math.min(2.2, ((p.weapon && p.weapon.spread) || 0.01) * 55
+      // ствола, растёт от очереди/бега, сжимается в приседе; на Ctrl — одна точка
+      aimFocus: p ? !!p.input.aimFocus : false,
+      spread: p ? (p.input.aimFocus ? 0 : Math.min(2.2, ((p.weapon && p.weapon.spread) || 0.01) * 55
         * (1 + p.spreadHeat * 0.9)
         * (1 + Math.min(1, Math.hypot(p.f.vel.x, p.f.vel.z) / 5) * 0.6)
         * (1 - 0.68 * Math.max(0, Math.min(1, p.f.crouch || 0)))
-        * (p.scoped ? 0.25 : 1)) : 0,
+        * (p.scoped ? 0.25 : 1))) : 0,
       spectating: p && !p.alive && this.spectate ? this.spectate.name : null,
       bomb: bombInfo,
       kills: p ? p.f.kills : 0,
@@ -2174,8 +2276,8 @@ class Effects {
     // отметина от пули на стене/полу
     const d = this.decal(pos, rand(0.05, 0.085), 0x14100c);
     if (d) {
-      d.material.opacity = 0.85;
-      // сдвигаем чуть по нормали, чтобы не мерцало
+      // материал общий на все пятна этой группы — opacity не трогаем,
+      // только чуть сдвигаем по нормали, чтобы не мерцало
       if (normal) d.position.addScaledVector(normal, 0.02);
     }
   }
@@ -2294,35 +2396,71 @@ class Effects {
 
   decal(pos, size, color) {
     if (!this.game.map) return null;
-    // куда ставить: стена или пол
+    // куда ставить: стена (если рядом), пол (если внизу) или пропс.
+    // В воздухе пятен не оставляем — иначе кровь/отметины «висят» в воздухе.
     const g = this.game.map.grid;
     let normal = new THREE.Vector3(0, 1, 0);
+    let onWall = false;
     let p = pos.clone();
-    if (g.openAt(pos.x, pos.z) && pos.y > 0.5) {
-      // ищем стену рядом
+    if (pos.y > 0.5) {
       const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
       for (const [dx, dz] of dirs) {
-        if (!g.openAt(pos.x + dx * 0.3, pos.z + dz * 0.3)) {
+        if (!g.openAt(pos.x + dx * 0.35, pos.z + dz * 0.35)) {
           normal.set(-dx, 0, -dz);
-          p = pos.clone().addScaledVector(normal, 0.06);
+          p = pos.clone().addScaledVector(normal, 0.05);
+          onWall = true;
           break;
         }
       }
+      // ближайший высокий пропс (ящик/колонна): цепляем пятно на его грань
+      if (!onWall) {
+        for (const c of this.game.map.colliders) {
+          if (c.h == null || pos.y > c.h + 0.02) continue;
+          const ox = pos.x - c.x, oz = pos.z - c.z;
+          const px = c.hw - Math.abs(ox), pz = c.hd - Math.abs(oz);
+          if (px < 0.22 && pz < 0.22) {
+            if (px < pz) { normal.set(Math.sign(ox) || 1, 0, 0); p.x = c.x + normal.x * (c.hw + 0.02); }
+            else { normal.set(0, 0, Math.sign(oz) || 1); p.z = c.z + normal.z * (c.hd + 0.02); }
+            onWall = true;
+            break;
+          }
+        }
+      }
+      // не нашли поверхность — пятно не ставим (тело — не стена)
+      if (!onWall && pos.y > 1.1) return null;
     }
-    if (normal.y > 0.5) p.y = 0.035;
-    const m = new THREE.Mesh(
-      new THREE.CircleGeometry(size, 10),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
-    );
+    if (!onWall) p.y = 0.035;
+    // Пул декалей: геометрия и 3 материала (пол/стена/кровь) создаются один раз.
+    // Раньше каждое пятно — new CircleGeometry + new Material: при пачке
+    // попаданий (дробовик/пулемёт) это давало спайки по 300 мс на создание
+    // и утечку геометрий.
+    if (!this._decalGeo) {
+      this._decalGeo = new THREE.CircleGeometry(1, 12);
+      this._decalGeo.userData = { ...(this._decalGeo.userData || {}), shared: true };
+      this._decalMats = {};
+    }
+    const pool = this._decalMats;
+    // цвет округляем до нескольких оттенков: кровь, тёмное, пыль
+    const ck = (color & 0xffffff) === 0x4a0708 || (color & 0xff) < 0x20 ? 'blood' : 'dust';
+    let dm = pool[ck];
+    if (!dm) {
+      dm = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+      dm.userData = { shared: true };
+      pool[ck] = dm;
+    } else if ((dm.color.getHex() & 0xffffff) !== (color & 0xffffff)) {
+      // тот же материал, но цвет чуть другой — оставляем базовый оттенок группы
+    }
+    const m = new THREE.Mesh(this._decalGeo, dm);
+    m.scale.setScalar(size);
     m.position.copy(p);
     m.lookAt(p.clone().add(normal));
+    m.userData.sharedGeo = true;
     this.scene.add(m);
     this.game.decals.push(m);
-    if (this.game.decals.length > 60) {
+    if (this.game.decals.length > 70) {
       const old = this.game.decals.shift();
       this.scene.remove(old);
-      old.geometry.dispose();
-      if (old.material) old.material.dispose();
+      // геометрия и материал общие — не dispose'им
     }
     return m;
   }

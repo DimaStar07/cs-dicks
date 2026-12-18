@@ -307,6 +307,9 @@ html, body {
 .crosshair i:nth-child(4) { top: 50%; right: 0; height: 2px; width: 6px; margin-top: -1px; }
 .crosshair b { position: absolute; left: 50%; top: 50%; width: 2px; height: 2px; background: #6ff07a; margin: -1px 0 0 -1px; }
 .crosshair.hidden { display: none; }
+/* точное прицеливание на Ctrl: перекрестие сходится в одну точку */
+.crosshair.focus i { opacity: 0; }
+.crosshair.focus b { width: 4px; height: 4px; margin: -2px 0 0 -2px; box-shadow: 0 0 0 1px rgba(0,0,0,.55); }
 /* динамический разброс: линии отодвигаются наружу через переменную --spread */
 .crosshair { --spread: 0px; }
 .crosshair i:nth-child(1) { transform: translateY(calc(var(--spread) * -1)); }

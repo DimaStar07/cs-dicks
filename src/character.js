@@ -363,6 +363,8 @@ export class Fighter {
     this.alive = true;
     this.deadT = 0;
     this.group.visible = true;
+    if (this.ring) this.ring.visible = true;
+    if (this.blob) this.blob.visible = true;
     this.group.rotation.set(0, 0, 0);
     this.group.scale.setScalar(1);
     this.base.rotation.set(0, 0, 0);
@@ -375,20 +377,25 @@ export class Fighter {
     this.syncVisual(1);
   }
 
-  /** Мгновенная смерть с падением (для рэгдолла). */
+  /** Смерть: тело заваливается по направлению выстрела (см. updateDead). */
   die(impulse, yawPush) {
     if (!this.alive) return;
     this.alive = false;
     this.deadT = 0;
     this.deaths++;
-    this.deathVel.set(
-      (impulse ? impulse.x : 0) * 0.9 + Math.sin(yawPush || 0) * 0.6,
-      1.6,
-      (impulse ? impulse.z : 0) * 0.9 + Math.cos(yawPush || 0) * 0.6,
-    );
-    this.deathSpin.set((Math.random() - 0.5) * 5, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 5);
+    // куда падаем: по импульсу от выстрела в плоскости XZ, иначе — назад по взгляду
+    let dx = impulse ? impulse.x : 0, dz = impulse ? impulse.z : 0;
+    const len = Math.hypot(dx, dz);
+    if (len > 0.001) { dx /= len; dz /= len; }
+    else { dx = Math.sin(yawPush || 0); dz = Math.cos(yawPush || 0); }
+    this.deathYaw = Math.atan2(dx, dz);
+    this.deathVel.set(dx * 2.4, 1.5, dz * 2.4);
+    this.deathSpin.set(1, 0, (Math.random() - 0.5) * 0.5);
     this.ring.visible = false;
     this.blob.visible = false;
+    // рука с оружием остаётся при теле; модель не прячем
+    this.group.rotation.order = 'YXZ';
+    this.group.rotation.set(0, this.deathYaw, 0);
   }
 
   /** Урон. Возвращает { died, hp }. */
@@ -481,19 +488,26 @@ export class Fighter {
     return Math.abs(Math.sin(this.walkPhase)) * 0.03 * Math.min(1, sp / 4);
   }
 
-  /** Анимация падения. */
+  /** Анимация падения: заваливание на землю в сторону выстрела (вызывается каждый кадр из Game.step). */
   updateDead(dt) {
+    if (this.alive) return;
     this.deadT += dt;
-    this.deathVel.y -= 22 * dt;
-    this.group.position.addScaledVector(this.deathVel, dt);
-    if (this.group.position.y < 0) {
-      this.group.position.y = 0;
-      this.deathVel.y *= -0.28;
-      this.deathVel.x *= 0.72;
-      this.deathVel.z *= 0.72;
-    }
-    this.group.rotation.x += this.deathSpin.x * dt;
-    this.group.rotation.z += this.deathSpin.z * dt;
+    // небольшой отлёт/скольжение по инерции удара, затухает за ~0.3 с
+    const slide = Math.max(0, 1 - this.deadT / 0.3);
+    this.group.position.set(
+      this.pos.x + this.deathVel.x * 0.12 * slide,
+      this.pos.y,
+      this.pos.z + this.deathVel.z * 0.12 * slide,
+    );
+    // падение: поворот вокруг ступней в сторону выстрела
+    const k = Math.min(1, this.deadT / 0.42);
+    const ease = 1 - (1 - k) * (1 - k);          // быстро стартует, мягко ложится
+    const fall = ease * (Math.PI / 2) * 0.97;
+    // лёгкий подскок в начале падения
+    const hop = this.deadT < 0.5 ? Math.sin((this.deadT / 0.5) * Math.PI) * 0.22 : 0;
+    this.group.position.y = this.pos.y + hop;
+    const yaw = this.deathYaw != null ? this.deathYaw : this.yaw;
+    this.group.rotation.set(fall, yaw, 0);
   }
 
   dispose() {

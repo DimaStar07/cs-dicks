@@ -315,9 +315,12 @@ function handleState(s) {
   // прицел
   $('crosshair').classList.toggle('hidden', s.scoped > 0 || !s.alive);
   if (s.scoped > 0) $('crosshair').classList.add('hidden');
-  // разброс: линии расходятся при беге и стрельбе
+  // разброс: линии расходятся при беге и стрельбе; на Ctrl — одна точка
   const ch = $('crosshair');
-  if (ch) ch.style.setProperty('--spread', ((s.spread || 0) * 7).toFixed(1) + 'px');
+  if (ch) {
+    ch.classList.toggle('focus', !!s.aimFocus);
+    ch.style.setProperty('--spread', ((s.spread || 0) * 7).toFixed(1) + 'px');
+  }
   const scopeEl = $('scope-overlay');
   if (scopeEl) scopeEl.classList.toggle('hidden', !(s.scoped > 0 && s.alive));
 

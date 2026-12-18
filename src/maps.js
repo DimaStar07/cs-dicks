@@ -58,7 +58,7 @@ const dust2 = {
     [-8, 32, 7.98, 43.98],
     // длинная A (восток): тамбур, вверх, восток, вверх, запад, к A
     [8, 32, 19.98, 35.98],
-    [16, 20, 19.98, 31.98],
+    [16, 16, 19.98, 31.98],
     [16, 12, 35.98, 15.98],
     [32, -4, 35.98, 11.98],
     [16, -4, 35.98, -0.02],
@@ -311,7 +311,7 @@ const anubis = {
     [-8, 32, 7.98, 43.98],
     // восток -> длинная A: тамбур, вверх, восток, вверх, запад, к A
     [8, 32, 19.98, 35.98],
-    [16, 20, 19.98, 31.98],
+    [16, 16, 19.98, 31.98],
     [16, 12, 23.98, 15.98],
     [20, 0, 23.98, 11.98],
     [16, -4, 23.98, -0.02],
@@ -1580,67 +1580,157 @@ export function buildMap(scene, renderer, def) {
     root.add(sign);
   }
 
-  // ----- город сверху: над стенами — крыши, зубцы, башни, окна -----
-  // Стены заканчиваются на WALL_H=4.6, а камера смотрит вверх — без этого
-  // над картой была пустота. Строим силуэт «сверху» над закрытыми клетками.
+  // ----- дома над стенами: связные кварталы, а не случайные коробки -----
+  // Высота задаётся гладким полем шума и квантуется по уровням: соседние
+  // клетки попадают в один «дом» (одинаковая высота), поэтому сверху видно
+  // ступенчатые кварталы с черепичными крышами, окнами и ставнями.
   {
-    const roofMat = new THREE.MeshStandardMaterial({ color: def.id === 'anubis' ? 0xb8a47c : 0xa8865a, roughness: 0.88, metalness: 0.02 });
-    const roofMat2 = new THREE.MeshStandardMaterial({ color: def.id === 'anubis' ? 0x8a7650 : 0x8a6b48, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide });
-    const winMat = new THREE.MeshStandardMaterial({ color: 0x1a1612, roughness: 0.4, metalness: 0.2 });
-    const woodDMat = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.85, metalness: 0.02 });
-    const beamMat = new THREE.MeshStandardMaterial({ color: 0x3a2c1e, roughness: 0.9, metalness: 0.02 });
-    const roofGeos = [], winGeos = [], beamGeos = [];
-    // разбросанные «дома» над стенами: берём клетки стен подальше от края карты
-    let seed = 1337;
-    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-    for (let j = 1; j < N - 1; j++) {
-      for (let i = 1; i < N - 1; i++) {
+    const isAn = def.id === 'anubis';
+    const houseMat = plasterMaterial({ seed: isAn ? 41 : 17, base: isAn ? [0.82, 0.72, 0.54] : [0.88, 0.76, 0.60], repeat: [1, 1] });
+    const roofMat = new THREE.MeshStandardMaterial({ color: isAn ? 0xa8916c : 0xa04c34, roughness: 0.9, metalness: 0.02 });
+    const winMat = new THREE.MeshStandardMaterial({ color: 0x14181c, roughness: 0.3, metalness: 0.3 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: isAn ? 0xcdb78c : 0xe2d6bd, roughness: 0.8, metalness: 0.02 });
+    const shutterMat = new THREE.MeshStandardMaterial({ color: isAn ? 0x6a5236 : 0x2f5a48, roughness: 0.85, metalness: 0.02 });
+    const chimneyMat = new THREE.MeshStandardMaterial({ color: isAn ? 0xa08a66 : 0xbfa688, roughness: 0.9, metalness: 0.02 });
+
+    const hash2 = (a, b) => {
+      let n = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ (isAn ? 0x9e3779b9 : 0x1234567);
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+    };
+    const vnoise = (x, z) => {
+      const x0 = Math.floor(x), z0 = Math.floor(z), fx = x - x0, fz = z - z0;
+      const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+      const a = hash2(x0, z0), b = hash2(x0 + 1, z0), c = hash2(x0, z0 + 1), d = hash2(x0 + 1, z0 + 1);
+      const top = a + (b - a) * sx, bot = c + (d - c) * sx;
+      return top + (bot - top) * sz;
+    };
+
+    const houseGeos = [], roofGeos = [], parapetGeos = [], frameGeos = [], winGeos = [], shutterGeos = [], chimneyGeos = [];
+    const lvl = new Int8Array(N * N);
+    const extra = new Float32Array(N * N);
+    const oh = isAn ? 31.7 : 3.7, oz = isAn ? 11.3 : 1.9;
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
         if (grid.isOpen(i, j)) continue;
-        // только «толстые» куски стен — чтобы крыши не висели над проходами
-        let thick = 0;
-        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (!grid.isOpen(i + di, j + dj)) thick++;
-        if (thick < 8) continue;
-        if (rnd() > 0.42) continue;
-        const x = grid.cellCenter(i), z = grid.cellCenter(j);
-        const hh = 1.2 + rnd() * 2.2;         // высота дома над стеной
-        const w = 1.4 + rnd() * 0.6, d = 1.4 + rnd() * 0.6;
-        const bg = new THREE.BoxGeometry(w, hh, d);
-        bg.translate(x, WALL_H + hh / 2, z);
-        roofGeos.push(bg);
-        // «зубцы»/парапет поверх крыши
-        const par = new THREE.BoxGeometry(w + 0.25, 0.28, d + 0.25);
-        par.translate(x, WALL_H + hh + 0.14, z);
-        roofGeos.push(par);
-        // тёмные окна-проёмы на стороне, обращённой к карте (случайная)
-        if (rnd() > 0.45) {
-          const along = (rnd() > 0.5);
-          const side = rnd() > 0.5 ? 1 : -1;
-          const wg = new THREE.BoxGeometry(along ? 0.55 : 0.08, 0.85, along ? 0.08 : 0.55);
-          if (along) wg.translate(x + (rnd() - 0.5) * w * 0.4, WALL_H + hh * 0.58, z + side * (d / 2 + 0.04));
-          else wg.translate(x + side * (w / 2 + 0.04), WALL_H + hh * 0.58, z + (rnd() - 0.5) * d * 0.4);
-          winGeos.push(wg);
+        const v = vnoise(i * 0.19 + oh, j * 0.19 + oz) * 0.84 + vnoise(i * 0.52 + oh, j * 0.52 + oz) * 0.16;
+        const L = Math.max(0, Math.min(4, Math.floor(v * 5.0)));
+        lvl[j * N + i] = L;
+        extra[j * N + i] = 0.55 + L * 1.12;
+      }
+    }
+    const box = (w, h, d, x, y, z) => {
+      const bg = new THREE.BoxGeometry(w, h, d);
+      bg.translate(x, y, z);
+      return bg;
+    };
+    // развёрнутый «фасадный» бокс: для грани, смотрящей вдоль dx/dz
+    const faceBox = (alongX, len, hgt, thick, fx, y, fz, n) => {
+      // n — нормаль наружу (dx,dz)
+      const ox = n[0] * 0.0, oz2 = n[1] * 0.0;
+      const x = fx + n[0] * 0.03 + ox, z = fz + n[1] * 0.03 + oz2;
+      return alongX ? box(thick, hgt, len, x, y, z) : box(len, hgt, thick, x, y, z);
+    };
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        if (grid.isOpen(i, j)) continue;
+        const cx = grid.cellCenter(i), cz = grid.cellCenter(j);
+        const ex = extra[j * N + i];
+        const L = lvl[j * N + i];
+        const baseY = WALL_H - 0.12;
+        const topW = WALL_H + ex;
+        // масса дома
+        houseGeos.push(box(CELL, ex + 0.12, CELL, cx, baseY + (ex + 0.12) / 2, cz));
+        // крыша-плита с небольшим свесом
+        if (!isAn) {
+          roofGeos.push(box(CELL + 0.08, 0.14, CELL + 0.08, cx, topW + 0.04, cz));
+        } else {
+          // плоская крыша-терраса + парапет по краям, где сосед ниже или там проход
+          roofGeos.push(box(CELL, 0.1, CELL, cx, topW + 0.0, cz));
+          const nb = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+          for (const [dx, dz] of nb) {
+            const ni = i + dx, nj = j + dz;
+            let low = true;
+            if (ni >= 0 && nj >= 0 && ni < N && nj < N && !grid.isOpen(ni, nj)) low = extra[nj * N + ni] < ex - 0.01;
+            if (!low) continue;
+            const px = cx + dx * (CELL / 2 - 0.09), pz = cz + dz * (CELL / 2 - 0.09);
+            parapetGeos.push(dx !== 0 ? box(0.18, 0.3, CELL, px, topW + 0.2, pz) : box(CELL, 0.3, 0.18, px, topW + 0.2, pz));
+          }
         }
-        // деревянная балка-консоль
-        if (rnd() > 0.6) {
-          const bm = new THREE.BoxGeometry(0.16, 0.16, d + 0.9);
-          bm.translate(x, WALL_H + hh - 0.25, z + (rnd() > 0.5 ? 0.4 : -0.4));
-          beamGeos.push(bm);
+        // черепичная крыша-шатёр на ровных площадках 2x2 (только dust2)
+        if (!isAn && (i & 1) === 0 && (j & 1) === 0 && i + 1 < N && j + 1 < N) {
+          const c = [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]];
+          let ok = true, L2 = -1;
+          for (const [ci, cj] of c) {
+            if (grid.isOpen(ci, cj)) { ok = false; break; }
+            const ll = lvl[cj * N + ci];
+            if (L2 < 0) L2 = ll; else if (ll !== L2) { ok = false; break; }
+          }
+          if (ok && L2 >= 1 && hash2(i * 3 + 11, j * 3 + 7) > 0.42) {
+            const t = extra[j * N + i];
+            const cap = new THREE.ConeGeometry(3.02, 1.25, 4);
+            cap.rotateY(Math.PI / 4);
+            cap.translate(cx + 1, WALL_H + t + 0.14 + 0.62, cz + 1);
+            roofGeos.push(cap);
+          }
+        }
+        // дымоходы
+        if (!isAn && hash2(i * 7 + 3, j * 7 + 5) > 0.86) {
+          const ox = (hash2(i, j + 9) - 0.5) * 0.9, oz2 = (hash2(i + 5, j) - 0.5) * 0.9;
+          chimneyGeos.push(box(0.36, 0.85, 0.36, cx + ox, topW + 0.14 + 0.42, cz + oz2));
+          chimneyGeos.push(box(0.48, 0.1, 0.48, cx + ox, topW + 0.14 + 0.9, cz + oz2));
+        }
+        // окна на фасадах, смотрящих в открытую часть карты
+        for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const ni = i + dx, nj = j + dz;
+          if (ni < 0 || nj < 0 || ni >= N || nj >= N || !grid.isOpen(ni, nj)) continue;
+          const fx = cx + dx * (CELL / 2), fz = cz + dz * (CELL / 2);
+          const alongX = dx !== 0; // грань лежит в плоскости X=const → тянется вдоль Z
+          // нижний ряд — на стене над вывесками/баннерами
+          // (верхняя кромка стены 4.6, карниз начинается с 4.39)
+          const addWindow = (y, wW, wH) => {
+            frameGeos.push(faceBox(alongX, wW + 0.12, wH + 0.12, 0.07, fx, y, fz, [dx, dz]));
+            winGeos.push(faceBox(alongX, wW, wH, 0.05, fx + dx * 0.025, y, fz + dz * 0.025, [dx, dz]));
+            const off = wW / 2 + 0.15;
+            for (const s of [-1, 1]) {
+              if (alongX) shutterGeos.push(faceBox(true, 0.24, wH + 0.04, 0.05, fx + dx * 0.05, y, fz + s * off, [dx, dz]));
+              else shutterGeos.push(faceBox(false, 0.24, wH + 0.04, 0.05, fx + s * off, y, fz + dz * 0.05, [dx, dz]));
+            }
+            // подоконник
+            frameGeos.push(alongX
+              ? box(0.16, 0.06, wW + 0.36, fx + dx * 0.07, y - wH / 2 - 0.07, fz)
+              : box(wW + 0.36, 0.06, 0.16, fx, y - wH / 2 - 0.07, fz + dz * 0.07));
+          };
+          addWindow(4.03, 0.6, 0.66);
+          if (ex >= 1.7) addWindow(WALL_H + ex * 0.55, 0.68, 0.8);
         }
       }
     }
-    // высокие башни-минареты в углах карты для силуэта
-    for (const [tx, tz, th] of [[-44, -44, 6], [44, -44, 5], [-44, 44, 5.5], [44, 44, 6.5]]) {
-      const tw = new THREE.BoxGeometry(2.6, th, 2.6);
-      tw.translate(tx, WALL_H + th / 2, tz);
-      roofGeos.push(tw);
-      const cap = new THREE.ConeGeometry(2.1, 2.0, 4);
+
+    // колокольни в двух углах карты — узнаваемый силуэт старого города
+    const towerGeos = [], towerRoofGeos = [], towerWinGeos = [];
+    const towers = [[40, -40], [-40, 40]];
+    for (const [tx, tz] of towers) {
+      towerGeos.push(box(3.0, 10.2, 3.0, tx, 5.1, tz));
+      towerGeos.push(box(3.4, 0.34, 3.4, tx, 7.5, tz));
+      towerGeos.push(box(3.5, 0.4, 3.5, tx, 10.2, tz));
+      // звонница: тёмные проёмы с четырёх сторон
+      for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const ox = tx + dx * 1.52, oz2 = tz + dz * 1.52;
+        towerWinGeos.push(dx !== 0 ? box(0.06, 1.25, 1.05, ox, 8.85, oz2) : box(1.05, 1.25, 0.06, ox, 8.85, oz2));
+      }
+      const cap = new THREE.ConeGeometry(2.45, 2.5, 4);
       cap.rotateY(Math.PI / 4);
-      cap.translate(tx, WALL_H + th + 1.0, tz);
-      roofGeos.push(cap);
+      cap.translate(tx, 10.4 + 1.25, tz);
+      towerRoofGeos.push(cap);
+      const knob = new THREE.SphereGeometry(0.2, 10, 8);
+      knob.translate(tx, 10.4 + 2.55, tz);
+      towerRoofGeos.push(knob);
     }
-    const addMerged = (geos, mat, shadow) => {
+
+    const addMerged = (geos, mat, shadow, tile = 4) => {
       if (!geos.length) return;
-      for (const gg of geos) worldUV(gg, 3);
+      for (const gg of geos) worldUV(gg, tile);
       const merged = mergeGeos(geos);
       for (const gg of geos) gg.dispose();
       const mesh = new THREE.Mesh(merged, mat);
@@ -1649,10 +1739,17 @@ export function buildMap(scene, renderer, def) {
       mesh.frustumCulled = false;
       root.add(mesh);
     };
-    addMerged(roofGeos, roofMat, true);
-    addMerged(winGeos, winMat, false);
-    addMerged(beamGeos, beamMat, false);
-    ownMaterials.push(roofMat, roofMat2, winMat, woodDMat, beamMat);
+    addMerged(houseGeos, houseMat, true, 4);
+    addMerged(roofGeos, roofMat, true, 2);
+    addMerged(parapetGeos, roofMat, false, 2);
+    addMerged(frameGeos, frameMat, false, 1);
+    addMerged(winGeos, winMat, false, 1);
+    addMerged(shutterGeos, shutterMat, false, 1);
+    addMerged(chimneyGeos, chimneyMat, false, 1);
+    addMerged(towerGeos, houseMat, true, 4);
+    addMerged(towerWinGeos, winMat, false, 1);
+    addMerged(towerRoofGeos, roofMat, true, 2);
+    ownMaterials.push(houseMat, roofMat, winMat, frameMat, shutterMat, chimneyMat);
   }
 
   // ----- свет -----
@@ -1662,7 +1759,7 @@ export function buildMap(scene, renderer, def) {
   const sun = new THREE.DirectionalLight(def.sky.sun, 3.1);
   sun.position.set(def.sky.sunDir[0] * 60, def.sky.sunDir[1] * 60, def.sky.sunDir[2] * 60);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.camera.left = -52;
   sun.shadow.camera.right = 52;
   sun.shadow.camera.top = 52;

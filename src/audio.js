@@ -112,7 +112,9 @@ export class AudioFX {
   }
 
   // ---------- выстрелы ----------
-  // vol — затухание по расстоянию/стене (0..1), w — оружие для профиля звука
+  // «Пыхтенье»: выстрел звучит как серия коротких глухих «пых-пых-пых» —
+  // мягкий шумовой пуф с провалом, без резкого треска. У каждого ствола
+  // свой профиль: сколько «пыхов», их высота, длина и низкий толчок.
   seed(vol = 1, w = null, pan = 0) {
     if (!this.ctx || vol <= 0.02) return;
     const key = w && w.key;
@@ -121,23 +123,25 @@ export class AudioFX {
 
     // профиль по ключу оружия
     let prof;
-    if (key === 'awp' || key === 'ssg08') {
-      prof = { crack: 0.42, crackF: 2600, crackSweep: 500, body: 0.36, bodyF: 300, bodySweep: 60, thump: 0.55, thumpF: 175, thumpDur: 0.34, tail: 0.16, tailDur: 0.55 };
+    if (key === 'awp' || key === 'ssg08' || key === 'g3sg1' || key === 'scar20') {
+      // снайперка: один длинный тяжёлый «ПЫЫХ» с эхом
+      prof = { puffs: 1, gap: 0, dur: 0.20, freq: 520, sweep: 150, q: 1.1, puffPeak: 0.46, thump: 0.5, thumpF: 110, thumpDur: 0.28, tail: 0.16, tailDur: 0.45, bright: 0.06 };
     } else if (key === 'nova' || key === 'xm1014' || key === 'mag7' || key === 'sawedoff') {
-      prof = { crack: 0.4, crackF: 1900, crackSweep: 300, body: 0.42, bodyF: 240, bodySweep: 50, thump: 0.62, thumpF: 120, thumpDur: 0.3, tail: 0.2, tailDur: 0.5 };
+      // дробовик: тройное «пых-пых-пых» вразнобой, самое низкое и жирное
+      prof = { puffs: 3, gap: 0.032, dur: 0.11, freq: 420, sweep: 110, q: 1.0, puffPeak: 0.38, thump: 0.52, thumpF: 88, thumpDur: 0.22, tail: 0.16, tailDur: 0.36, bright: 0.05 };
     } else if (key === 'negev' || key === 'm249') {
-      prof = { crack: 0.3, crackF: 2100, crackSweep: 600, body: 0.26, bodyF: 340, bodySweep: 110, thump: 0.34, thumpF: 130, thumpDur: 0.16, tail: 0.1, tailDur: 0.3 };
+      prof = { puffs: 2, gap: 0.028, dur: 0.075, freq: 600, sweep: 190, q: 1.3, puffPeak: 0.3, thump: 0.3, thumpF: 120, thumpDur: 0.12, tail: 0.08, tailDur: 0.24, bright: 0.05 };
     } else if (slot === 'primary') {
-      // AK / M4 / galil / famas / SG / AUG
+      // AK / M4 / galil / famas / SG / AUG: автоматная очередь «пых-пых-пых»
       const heavy = key === 'ak47' || key === 'galil' || key === 'sg553';
       prof = heavy
-        ? { crack: 0.34, crackF: 2400, crackSweep: 480, body: 0.32, bodyF: 380, bodySweep: 110, thump: 0.42, thumpF: 118, thumpDur: 0.2, tail: 0.12, tailDur: 0.34 }
-        : { crack: 0.3, crackF: 2900, crackSweep: 700, body: 0.26, bodyF: 460, bodySweep: 160, thump: 0.32, thumpF: 128, thumpDur: 0.15, tail: 0.09, tailDur: 0.26 };
+        ? { puffs: 3, gap: 0.030, dur: 0.085, freq: 560, sweep: 170, q: 1.25, puffPeak: 0.32, thump: 0.34, thumpF: 108, thumpDur: 0.14, tail: 0.09, tailDur: 0.24, bright: 0.05 }
+        : { puffs: 3, gap: 0.026, dur: 0.07, freq: 700, sweep: 240, q: 1.5, puffPeak: 0.27, thump: 0.24, thumpF: 125, thumpDur: 0.1, tail: 0.06, tailDur: 0.18, bright: 0.05 };
     } else if (slot === 'secondary') {
       const big = key === 'deagle';
       prof = big
-        ? { crack: 0.3, crackF: 2800, crackSweep: 500, body: 0.28, bodyF: 360, bodySweep: 120, thump: 0.42, thumpF: 135, thumpDur: 0.2, tail: 0.1, tailDur: 0.32 }
-        : { crack: 0.24, crackF: 3300, crackSweep: 900, body: 0.2, bodyF: 520, bodySweep: 200, thump: 0.22, thumpF: 160, thumpDur: 0.1, tail: 0.06, tailDur: 0.2 };
+        ? { puffs: 2, gap: 0.028, dur: 0.10, freq: 520, sweep: 160, q: 1.2, puffPeak: 0.33, thump: 0.36, thumpF: 112, thumpDur: 0.15, tail: 0.08, tailDur: 0.24, bright: 0.05 }
+        : { puffs: 2, gap: 0.022, dur: 0.065, freq: 820, sweep: 300, q: 1.6, puffPeak: 0.24, thump: 0.18, thumpF: 140, thumpDur: 0.07, tail: 0.04, tailDur: 0.14, bright: 0.04 };
     } else {
       // нож/прочее
       this._noiseHit({ dur: 0.06, peak: 0.14 * v, freq: 1800, q: 1.4, sweep: 700, pan });
@@ -147,18 +151,35 @@ export class AudioFX {
   }
 
   _shot(p, v, pan = 0) {
-    // 1) щелчок-треск (высокая часть)
-    this._noiseHit({ dur: 0.045, peak: p.crack * v, freq: p.crackF, q: 0.9, type: 'bandpass',
-      sweep: p.crackSweep, attack: 0.001, pan });
-    // 2) тело выстрела (широкий шум)
-    this._noiseHit({ dur: 0.11, peak: p.body * v, freq: p.bodyF, q: 0.5, type: 'lowpass',
-      sweep: p.bodySweep, attack: 0.001, pan });
-    // 3) низкий «бум»
-    this._tone({ type: 'sine', f0: p.thumpF, f1: p.thumpF * 0.35, dur: p.thumpDur,
-      peak: p.thump * v, attack: 0.002, pan });
-    // 4) хвост-эхо (поздний шум)
-    this._noiseHit({ dur: p.tailDur, peak: p.tail * v, freq: 520, q: 0.4, type: 'lowpass',
-      sweep: 110, delay: 0.03, attack: 0.015, pan });
+    // серия «пыхов»: каждый — короткий глухой пуф (шум через полосовой фильтр
+    // с быстрым провалом вниз) + лёгкий тональный «пых» голосом
+    const n = Math.max(1, p.puffs || 1);
+    for (let i = 0; i < n; i++) {
+      const delay = i * (p.gap || 0.026);
+      const detune = 0.9 + Math.random() * 0.22;
+      const k = i === 0 ? 1 : 0.78 + Math.random() * 0.12; // первый «пых» громче
+      // шумовой пуф
+      this._noiseHit({
+        dur: p.dur * (0.85 + Math.random() * 0.25), peak: p.puffPeak * v * k,
+        freq: p.freq * detune, q: p.q, type: 'bandpass',
+        sweep: p.sweep * detune, attack: 0.012, delay, pan,
+      });
+      // низкая «подкладка» пуфа — глухой толчок воздуха
+      this._tone({
+        type: 'sine', f0: p.thumpF * detune, f1: p.thumpF * 0.42, dur: p.thumpDur * (0.8 + Math.random() * 0.2),
+        peak: p.thump * v * k, attack: 0.012, delay, pan,
+      });
+      // лёгкая высоковатая «отдушка» (воздух выходит) — совсем тихо
+      if (p.bright > 0) {
+        this._noiseHit({ dur: 0.04, peak: p.bright * v * k, freq: 1500 * detune, q: 0.8, type: 'highpass',
+          sweep: 2600, attack: 0.004, delay: delay + 0.008, pan });
+      }
+    }
+    // хвост-эхо
+    if (p.tail > 0) {
+      this._noiseHit({ dur: p.tailDur, peak: p.tail * v, freq: 460, q: 0.4, type: 'lowpass',
+        sweep: 100, delay: 0.035 + (n - 1) * (p.gap || 0.026), attack: 0.02, pan });
+    }
   }
 
   goo() {
@@ -178,10 +199,38 @@ export class AudioFX {
   }
 
   // ---------- попадания ----------
-  // сочный «шлёпок» по телу: низкий толчок + короткий щелчок (как в CS)
+  // попадание в человечка — короткий «стон»: голосовой тон с падающей
+  // высотой и формантами (о-о-ох), плюс шумовой выдох
   hit() {
-    this._tone({ type: 'triangle', f0: 520, f1: 190, dur: 0.06, peak: 0.24 });
-    this._noiseHit({ dur: 0.05, peak: 0.18, freq: 1300, q: 1.2, sweep: 420, attack: 0.001 });
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    const base = 200 * (0.88 + Math.random() * 0.28);
+    // три форманты «стона»: горло/рот/голова
+    for (const [formant, q, gain] of [[640, 5.5, 0.30], [1100, 7, 0.17], [2650, 9, 0.05]]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(base * (1 + Math.random() * 0.07), t0);
+      osc.frequency.exponentialRampToValueAtTime(base * 0.58, t0 + 0.24);
+      // легкая дрожь голоса
+      const lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 17 + Math.random() * 7;
+      const lg = this.ctx.createGain();
+      lg.gain.value = base * 0.03;
+      lfo.connect(lg).connect(osc.frequency);
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = formant * (0.92 + Math.random() * 0.16);
+      f.Q.value = q;
+      const g = this.ctx.createGain();
+      this._env(g, t0, gain, 0.028, 0.25);
+      osc.connect(f).connect(g).connect(this.master);
+      osc.start(t0);
+      lfo.start(t0);
+      osc.stop(t0 + 0.36);
+      lfo.stop(t0 + 0.36);
+    }
+    // выдох из горла
+    this._noiseHit({ dur: 0.18, peak: 0.07, freq: 540, q: 0.8, type: 'bandpass', sweep: 340, attack: 0.025 });
   }
 
   // нож: короткий свист и шлепок
@@ -216,10 +265,21 @@ export class AudioFX {
   }
 
   reload() {
-    // затвор + магазин
-    this._noiseHit({ dur: 0.035, peak: 0.14, freq: 2300, q: 2, attack: 0.001 });
-    this._noiseHit({ dur: 0.045, peak: 0.18, freq: 1250, q: 2, delay: 0.16, attack: 0.001 });
-    this._noiseHit({ dur: 0.03, peak: 0.12, freq: 2600, q: 2, delay: 0.32, attack: 0.001 });
+    if (!this.ctx) return;
+    // причмокивание: серия влажных «чмок-чмок» — шум через узкую полосу
+    // с быстрым провалом + короткий тональный «пузырь»
+    const n = 4;
+    let delay = 0;
+    for (let i = 0; i < n; i++) {
+      const f = 980 - i * 85 + Math.random() * 180;
+      this._noiseHit({ dur: 0.05, peak: 0.16, freq: f, q: 3.8, type: 'bandpass',
+        sweep: f * 0.42, attack: 0.006, delay });
+      this._tone({ type: 'sine', f0: 330 + Math.random() * 170, f1: 85, dur: 0.055,
+        peak: 0.14, attack: 0.004, delay: delay + 0.004 });
+      delay += 0.08 + Math.random() * 0.055;
+    }
+    // второй слог — короткий щелчок затвора (вжик) в середине
+    this._noiseHit({ dur: 0.035, peak: 0.08, freq: 1500, q: 2, attack: 0.001, delay: 0.2 });
   }
 
   switchWeapon() {

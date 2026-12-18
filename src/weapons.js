@@ -223,7 +223,7 @@ export const GEAR = {
 };
 
 // ---------------------------------------------------------------------------
-//  Процедурные модели
+//  Процедурные модели: у каждого ствола свой силуэт и своя палитра
 // ---------------------------------------------------------------------------
 function mat(color, rough = 0.55, metal = 0.1) {
   return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
@@ -237,110 +237,48 @@ function steelMat(color = 0x2b2e34, rough = 0.38) {
   return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.82 });
 }
 
-/**
- * Универсальная «член-пушка»:
- * barrelLen, barrelR — ствол; grip — рукоять; mag — магазин; scope — оптика.
- */
-function dickGun({
-  barrelLen = 0.42, barrelR = 0.05, bodyColor = 0x1f2126, ballsColor = 0xc08d6f,
-  mag = null, scope = null, stock = null, pump = null, big = false,
-} = {}) {
-  const g = new THREE.Group();
-  const steel = steelMat();
-  const body = mat(bodyColor, 0.5, 0.35);
-  const skin = skinMat(ballsColor);
-  const skinDark = skinMat(new THREE.Color(ballsColor).multiplyScalar(0.75).getHex());
+// kind: pistol | smg | rifle | shotgun | sniper | lmg
+const GUNS = {
+  glock:     { kind: 'pistol', len: 0.24, r: 0.033, body: 0x24272c, accent: 0x3d434b, mag: 0.15 },
+  usp:       { kind: 'pistol', len: 0.24, r: 0.032, body: 0x2b2f35, accent: 0x4b535d, mag: 0.15, suppressor: 0.19 },
+  p250:      { kind: 'pistol', len: 0.24, r: 0.035, body: 0x34383f, accent: 0x606875, mag: 0.16 },
+  tec9:      { kind: 'pistol', len: 0.29, r: 0.029, body: 0x26292e, accent: 0x3a3f46, mag: 0.26, shroud: true, stock: 'wire' },
+  fiveseven: { kind: 'pistol', len: 0.26, r: 0.032, body: 0x8d939b, accent: 0xbac0c8, mag: 0.16, metal: 0.65 },
+  deagle:    { kind: 'pistol', len: 0.34, r: 0.042, body: 0xb4b8bf, accent: 0xd9b24a, mag: 0.18, big: true, gold: true, metal: 0.72 },
 
-  // ствол — «член», лежит вдоль +Z? Для вьюмодели оружие смотрит в -Z.
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(barrelR * 0.92, barrelR, barrelLen, 18), skin);
-  shaft.rotation.x = Math.PI / 2;
-  shaft.position.z = -barrelLen / 2 + 0.02;
-  g.add(shaft);
+  mp9:       { kind: 'smg', len: 0.36, r: 0.034, body: 0x22252a, accent: 0x3a4048, stock: 'none', mag: 0.28, foregrip: true, rail: true },
+  mac10:     { kind: 'smg', len: 0.30, r: 0.037, body: 0x1f2126, accent: 0x30353c, stock: 'wire', mag: 0.30, skin: 0xa97a5e },
+  ump:       { kind: 'smg', len: 0.42, r: 0.036, body: 0x2b2e34, accent: 0x4a515a, stock: 'solid', mag: 0.34, foregrip: true },
+  bizon:     { kind: 'smg', len: 0.42, r: 0.034, body: 0x30343a, accent: 0x4d555f, stock: 'skeleton', mag: 'drum' },
 
-  // головка-дуло
-  const glans = new THREE.Mesh(new THREE.SphereGeometry(barrelR * 1.55, 20, 16), skin);
-  glans.scale.set(1, 1, 0.95);
-  glans.position.z = -barrelLen + 0.0;
-  g.add(glans);
-  const lip = new THREE.Mesh(new THREE.TorusGeometry(barrelR * 1.15, barrelR * 0.22, 10, 22), skinDark);
-  lip.position.z = -barrelLen + 0.06;
-  g.add(lip);
-  const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(barrelR * 0.48, barrelR * 0.55, 0.05, 14), steel);
-  muzzle.rotation.x = Math.PI / 2;
-  muzzle.position.z = -barrelLen - 0.015;
-  g.add(muzzle);
+  galil:     { kind: 'rifle', len: 0.56, r: 0.036, body: 0x3a3d32, accent: 0x4c5040, stock: 'solid', mag: 0.34, magTilt: 0.18, handguard: true, wood: 0x5b4a34 },
+  famas:     { kind: 'rifle', len: 0.54, r: 0.035, body: 0x33373e, accent: 0x4a5058, bullpup: true, mag: 0.32, handguard: true, carryHandle: true },
+  ak47:      { kind: 'rifle', len: 0.62, r: 0.038, body: 0x2a2c30, accent: 0x3c4047, wood: 0x844f25, stock: 'wood', mag: 0.40, magTilt: 0.34, handguard: true, woodHG: true, gasTube: true, skin: 0xb07d60 },
+  m4a4:      { kind: 'rifle', len: 0.62, r: 0.036, body: 0x2c3036, accent: 0x474e57, stock: 'telescopic', mag: 0.35, handguard: true, rail: true },
+  m4a1:      { kind: 'rifle', len: 0.60, r: 0.035, body: 0x2a2e34, accent: 0x454c55, stock: 'telescopic', mag: 0.33, handguard: true, rail: true, suppressor: 0.24, carryHandle: true },
+  sg553:     { kind: 'rifle', len: 0.60, r: 0.036, body: 0x2e3138, accent: 0x474d56, stock: 'solid', mag: 0.34, handguard: true, scope: true, rail: true },
+  aug:       { kind: 'rifle', len: 0.56, r: 0.037, body: 0x33383f, accent: 0x4d555f, bullpup: true, mag: 0.34, handguard: true, scope: true },
 
-  // «яйца» — спусковая зона
-  for (const side of [-1, 1]) {
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(barrelR * 1.15, 16, 12), skinDark);
-    ball.scale.set(1, 0.85, 1.3);
-    ball.position.set(side * barrelR * 0.72, -barrelR * 1.05, -barrelR * 0.2);
-    g.add(ball);
-  }
+  nova:      { kind: 'shotgun', len: 0.68, r: 0.046, body: 0x3a2a1c, accent: 0x5a4128, wood: 0x6b4526, stock: 'wood', pump: true, skin: 0xa87458 },
+  xm1014:    { kind: 'shotgun', len: 0.66, r: 0.045, body: 0x24272c, accent: 0x3c424a, stock: 'solid', mag: 0.32, semi: true },
+  mag7:      { kind: 'shotgun', len: 0.50, r: 0.046, body: 0x2a2d33, accent: 0x41474f, stock: 'solid', mag: 0.26, semi: true },
+  sawedoff:  { kind: 'shotgun', len: 0.34, r: 0.047, body: 0x4a3a2a, accent: 0x6a5236, wood: 0x70492a, pump: false, short: true, skin: 0xa87458 },
 
-  // корпус — компактный, чтобы не закрывал обзор
-  const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(barrelR * 1.5, barrelR * 1.15, barrelLen * 0.28), steel);
-  bodyMesh.position.set(0, 0.0, barrelLen * 0.06);
-  g.add(bodyMesh);
-  // кожух ствола
-  const shroud = new THREE.Mesh(new THREE.CylinderGeometry(barrelR * 0.95, barrelR * 0.95, barrelLen * 0.4, 12), body);
-  shroud.rotation.x = Math.PI / 2;
-  shroud.position.z = -barrelLen * 0.22;
-  g.add(shroud);
+  ssg08:     { kind: 'sniper', len: 0.74, r: 0.030, body: 0x33382e, accent: 0x4a5140, wood: 0x4a4a34, stock: 'solid', mag: 0.22, scope: true, bolt: true },
+  awp:       { kind: 'sniper', len: 0.82, r: 0.034, body: 0x2b3430, accent: 0x3f4a42, wood: 0x3f4a3a, stock: 'solid', mag: 0.24, scope: true, bolt: true, bipod: true, brake: true },
+  g3sg1:     { kind: 'sniper', len: 0.70, r: 0.034, body: 0x26292e, accent: 0x3b4048, stock: 'solid', mag: 0.36, scope: true, brake: true },
+  scar20:    { kind: 'sniper', len: 0.72, r: 0.035, body: 0x8a7a52, accent: 0x4a4436, stock: 'solid', mag: 0.36, scope: true, brake: true, skin: 0xb58466 },
 
-  // пистолетная рукоять
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(barrelR * 1.15, barrelR * 2.1, barrelR * 1.3), mat(0x1a1c20, 0.85, 0.05));
-  grip.position.set(0, -barrelR * 1.5, barrelLen * 0.42);
-  grip.rotation.x = -0.26;
-  g.add(grip);
+  negev:     { kind: 'lmg', len: 0.70, r: 0.044, body: 0x2a2c30, accent: 0x454b53, stock: 'solid', mag: 0.44, bipod: true, carryHandle: true, belt: true },
+  m249:      { kind: 'lmg', len: 0.74, r: 0.045, body: 0x33363b, accent: 0x4f565f, stock: 'solid', mag: 0.46, bipod: true, carryHandle: true, belt: true, skin: 0xb58466 },
+};
 
-  // (рука на рукояти добавляется в buildViewModel)
-
-  // магазин
-  if (mag) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(barrelR * 1.2, barrelR * (mag.len || 2.2) * 0.8, barrelR * 1.2), steel);
-    m.position.set(0, -barrelR * ((mag.len || 2.2) * 0.4 + 1.0), barrelLen * (mag.z || 0.06));
-    m.rotation.x = mag.tilt || 0.1;
-    g.add(m);
-  }
-  if (scope) {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(barrelR * 0.62, barrelR * 0.62, barrelLen * 0.42, 14), steel);
-    tube.rotation.x = Math.PI / 2;
-    tube.position.set(0, barrelR * 1.6, barrelLen * 0.05);
-    g.add(tube);
-    for (const z of [-barrelLen * 0.15, barrelLen * 0.25]) {
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(barrelR * 0.58, 14), new THREE.MeshBasicMaterial({ color: 0x2ac4ff }));
-      lens.position.set(0, barrelR * 1.6, z);
-      lens.rotation.y = z < 0 ? Math.PI : 0;
-      g.add(lens);
-    }
-  }
-  if (stock) {
-    const st = new THREE.Mesh(new THREE.BoxGeometry(barrelR * 1.4, barrelR * 1.6, barrelLen * 0.34), body);
-    st.position.set(0, -barrelR * 0.3, barrelLen * 0.55);
-    g.add(st);
-  }
-  if (pump) {
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(barrelR * 1.5, barrelR * 1.5, barrelLen * 0.3, 14), mat(0x2a2018, 0.8));
-    p.rotation.x = Math.PI / 2;
-    p.position.set(0, -barrelR * 0.6, -barrelLen * 0.25);
-    g.add(p);
-  }
-  if (big) {
-    for (const side of [-1, 1]) {
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(barrelR * 2.0, 16, 12), skin);
-      ball.position.set(side * barrelR * 1.5, -barrelR * 1.5, barrelLen * 0.1);
-      g.add(ball);
-    }
-  }
-  return g;
-}
-
-export function buildWorldWeapon(key) {
+function buildGunModel(key, forView) {
   const W = WEAPONS[key];
-  if (!W) return new THREE.Group();
+  const g = new THREE.Group();
+  if (!W) return g;
+
   if (W.slot === 'knife') {
-    const g = new THREE.Group();
     const skin = skinMat(0xd6a17c);
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.3, 12), skin);
     shaft.rotation.x = Math.PI / 2;
@@ -353,240 +291,460 @@ export function buildWorldWeapon(key) {
     const guard = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 8, 16), steelMat());
     guard.position.z = 0.05;
     g.add(guard);
+    if (forView) addHands(g, skin, 0.03, 0.3, 'knife');
     return g;
   }
   if (W.slot === 'grenade') {
-    const g = new THREE.Group();
-    const skin = skinMat(0xb08a4a);
+    const col = key === 'flash' ? 0x9aa4ae : key === 'smoke' ? 0x55605a : key === 'molotov' ? 0x9a4a22 : 0x4a5a3a;
+    const skin = skinMat(col);
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), skin);
     body.scale.set(1, 1.25, 1);
     g.add(body);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.05, 10), steelMat(0x555));
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.030, 0.05, 10), steelMat(0x555));
     cap.position.y = 0.11;
     g.add(cap);
     const pin = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 6, 12), steelMat(0x888));
     pin.position.set(0.045, 0.11, 0);
     g.add(pin);
-    return g;
-  }
-  const conf = {
-    glock: { barrelLen: 0.26, barrelR: 0.045, bodyColor: 0x1c1e22 },
-    usp: { barrelLen: 0.30, barrelR: 0.045, bodyColor: 0x22242a },
-    p250: { barrelLen: 0.28, barrelR: 0.045, bodyColor: 0x2a2c32 },
-    tec9: { barrelLen: 0.32, barrelR: 0.042, bodyColor: 0x24262c, mag: { len: 3.0 } },
-    fiveseven: { barrelLen: 0.30, barrelR: 0.044, bodyColor: 0x2c2e34 },
-    deagle: { barrelLen: 0.36, barrelR: 0.055, bodyColor: 0x3a3d44, big: true },
-    mp9: { barrelLen: 0.40, barrelR: 0.045, bodyColor: 0x22242a, mag: { len: 3.2 } },
-    mac10: { barrelLen: 0.34, barrelR: 0.048, bodyColor: 0x1e2024, mag: { len: 3.4 } },
-    ump: { barrelLen: 0.44, barrelR: 0.050, bodyColor: 0x26282e, mag: { len: 3.0 } },
-    bizon: { barrelLen: 0.44, barrelR: 0.046, bodyColor: 0x2a2c32, mag: { len: 3.6 } },
-    galil: { barrelLen: 0.56, barrelR: 0.050, bodyColor: 0x33352c, mag: { len: 3.4 }, stock: true },
-    famas: { barrelLen: 0.58, barrelR: 0.048, bodyColor: 0x2c3038, mag: { len: 3.2 }, stock: true },
-    ak47: { barrelLen: 0.62, barrelR: 0.052, bodyColor: 0x4a3524, mag: { len: 4.0, tilt: 0.3 }, stock: true },
-    m4a4: { barrelLen: 0.62, barrelR: 0.050, bodyColor: 0x2a2d33, mag: { len: 3.6 }, stock: true },
-    sg553: { barrelLen: 0.64, barrelR: 0.050, bodyColor: 0x2e3138, mag: { len: 3.6 }, stock: true, scope: true },
-    nova: { barrelLen: 0.66, barrelR: 0.058, bodyColor: 0x3a2a1c, pump: true, stock: true },
-    awp: { barrelLen: 0.80, barrelR: 0.055, bodyColor: 0x2b3430, scope: true, mag: { len: 2.4 }, stock: true },
-    ssg08: { barrelLen: 0.74, barrelR: 0.050, bodyColor: 0x33382e, scope: true, mag: { len: 2.2 }, stock: true },
-    negev: { barrelLen: 0.70, barrelR: 0.060, bodyColor: 0x2a2c30, mag: { len: 5.0 }, big: true, stock: true },
-  }[key] || { barrelLen: 0.5, barrelR: 0.05 };
-  return dickGun(conf);
-}
-
-/** Вьюмодель от первого лица: аккуратная «член-пушка» в правом нижнем углу. */
-export function buildViewModel(key) {
-  const W = WEAPONS[key];
-  const g = new THREE.Group();
-  if (!W) return g;
-
-  const skin = new THREE.MeshPhysicalMaterial({
-    color: 0xd2a184, roughness: 0.5, metalness: 0.0,
-    clearcoat: 0.5, clearcoatRoughness: 0.35, sheen: 0.4, sheenColor: new THREE.Color(0xffd9b8),
-    envMapIntensity: 0.55,
-  });
-  const skinDark = new THREE.MeshPhysicalMaterial({
-    color: 0xb08468, roughness: 0.56, metalness: 0.0,
-    clearcoat: 0.4, clearcoatRoughness: 0.4, envMapIntensity: 0.45,
-  });
-  const metal = new THREE.MeshStandardMaterial({ color: 0x3c424a, roughness: 0.36, metalness: 0.85, envMapIntensity: 1.15 });
-  const metalLight = new THREE.MeshStandardMaterial({ color: 0x7a838e, roughness: 0.28, metalness: 0.92, envMapIntensity: 1.3 });
-  const brass = new THREE.MeshStandardMaterial({ color: 0xc9a04a, roughness: 0.3, metalness: 0.95, envMapIntensity: 1.3 });
-  const plastic = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.72, metalness: 0.12, envMapIntensity: 0.6 });
-
-  if (W.slot === 'knife') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.034, 0.34, 14), skin);
-    shaft.rotation.x = Math.PI / 2;
-    shaft.position.z = -0.20;
-    g.add(shaft);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.18, 14), skinDark);
-    tip.rotation.x = -Math.PI / 2;
-    tip.position.z = -0.45;
-    g.add(tip);
-    const guard = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.010, 8, 18), metal);
-    guard.position.z = -0.02;
-    g.add(guard);
-    addHands(g, skin, 0.05, 0.14, 0.28);
-    return g;
-  }
-  if (W.slot === 'grenade') {
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), new THREE.MeshStandardMaterial({ color: 0x4a5a3a, roughness: 0.7 }));
-    body.scale.set(1, 1.3, 1);
-    g.add(body);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.05, 10), metal);
-    cap.position.y = 0.10;
-    g.add(cap);
-    addHands(g, skin, 0.06, 0.12, 0.20);
+    if (forView) addHands(g, skinMat(0xc08d6f), 0.06, 0.18, 'grenade');
     return g;
   }
 
-  const L = {
-    glock: 0.34, usp: 0.36, p250: 0.35, tec9: 0.38, fiveseven: 0.35, deagle: 0.44,
-    mp9: 0.44, mac10: 0.40, ump: 0.50, bizon: 0.50,
-    galil: 0.60, famas: 0.62, ak47: 0.66, m4a4: 0.66, sg553: 0.68,
-    nova: 0.68, awp: 0.80, ssg08: 0.76, negev: 0.72,
-  }[key] || 0.6;
-  const R = W.slot === 'secondary' ? 0.026 : 0.030;
+  const C = GUNS[key] || { kind: 'rifle', len: 0.56, r: 0.036, body: 0x2a2d33, accent: 0x3c424a };
+  const L = C.len, R = C.r;
+  const kind = C.kind;
 
-  // ствол
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.88, R * 1.0, L, 16), skin);
+  const steel = steelMat(C.body, 0.42);
+  steel.metalness = C.metal ?? 0.42;
+  steel.color.setHex(C.body);
+  const accent = mat(C.accent ?? 0x3c424a, C.gold ? 0.28 : 0.46, C.gold ? 0.85 : 0.55);
+  const dark = mat(0x15171b, 0.72, 0.15);
+  const wood = mat(C.wood ?? 0x6a4426, 0.62, 0.04);
+  const skinCol = C.skin ?? 0xc08d6f;
+  const skin = skinMat(skinCol);
+  const skinDark = skinMat(new THREE.Color(skinCol).multiplyScalar(0.78).getHex());
+  const lensMat = new THREE.MeshStandardMaterial({ color: 0x2ac4ff, emissive: 0x1a6a9a, emissiveIntensity: 0.9, roughness: 0.15, metalness: 0.3 });
+
+  // --- ствол-«член»: общий мотив для всех стволов, но толщина/длина/цвет свои ---
+  const shaftLen = kind === 'pistol' ? L * 0.82 : L * 0.9;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.9, R, shaftLen, 16), skin);
   shaft.rotation.x = Math.PI / 2;
-  shaft.position.z = -L / 2 - 0.06;
+  shaft.position.z = -shaftLen / 2 + (kind === 'pistol' ? 0.04 : 0.0);
   g.add(shaft);
-  // металлические кольца-«хомуты» по стволу — читается как оружие, а не труба
-  const ringCount = W.slot === 'primary' ? 4 : 2;
-  for (let i = 0; i < ringCount; i++) {
-    const rr = new THREE.Mesh(new THREE.TorusGeometry(R * (1.02 - i * 0.03), R * 0.09, 6, 18), i % 2 ? metalLight : metal);
-    rr.rotation.y = Math.PI / 2;
-    rr.position.z = -0.14 - i * (L * 0.2);
-    g.add(rr);
-  }
-  // прицельная планка и мушка (с целиком — «ухо» прицела)
-  const sightBase = new THREE.Mesh(new THREE.BoxGeometry(R * 0.5, R * 0.5, L * 0.3), metal);
-  sightBase.position.set(0, R * 1.25, -L * 0.32);
-  g.add(sightBase);
-  for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.BoxGeometry(R * 0.16, R * 0.6, R * 0.5), metalLight);
-    ear.position.set(side * R * 0.3, R * 1.62, -L * 0.36);
-    g.add(ear);
-  }
-  const frontSight = new THREE.Mesh(new THREE.BoxGeometry(R * 0.28, R * 0.75, R * 0.28), metalLight);
-  frontSight.position.set(0, R * 1.7, -L * 0.86);
-  g.add(frontSight);
-  // маленький красный «светящийся» целик (подсветка, как на тактических стволах)
-  const dotMat = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff2a1a, emissiveIntensity: 2.0, roughness: 0.4 });
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(R * 0.1, 8, 6), dotMat);
-  dot.position.set(0, R * 1.58, -L * 0.22);
-  g.add(dot);
-  // головка
+  const frontZ = -shaftLen + (kind === 'pistol' ? 0.04 : 0.0);
   const glans = new THREE.Mesh(new THREE.SphereGeometry(R * 1.5, 18, 14), skin);
-  glans.scale.set(1, 1, 0.92);
-  glans.position.z = -L - 0.05;
+  glans.scale.set(1, 1, 0.95);
+  glans.position.z = frontZ - R * 0.35;
   g.add(glans);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(R * 1.2, R * 0.22, 8, 20), skinDark);
-  rim.position.z = -L + R * 0.4;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R * 1.18, R * 0.2, 8, 20), skinDark);
+  rim.position.z = frontZ + R * 0.12;
   g.add(rim);
-  // дуло
-  const bore = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.45, R * 0.38, 0.012, 12), metal);
+  const bore = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.45, R * 0.38, 0.02, 12), dark);
   bore.rotation.x = Math.PI / 2;
-  bore.position.z = -L - R * 1.45;
+  bore.position.z = frontZ - R * 1.78;
   g.add(bore);
 
-  // яйца
+  // «яйца» под стволом у рукояти — узнаваемый мотив
   for (const side of [-1, 1]) {
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(R * 1.25, 14, 12), skinDark);
-    ball.scale.set(1, 0.9, 1.25);
-    ball.position.set(side * R * 0.78, -R * 1.1, -0.02);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(R * 1.12, 14, 12), skinDark);
+    ball.scale.set(1, 0.88, 1.25);
+    ball.position.set(side * R * 0.72, -R * 0.95, R * 0.55);
     g.add(ball);
   }
 
-  // ресивер
-  const rec = new THREE.Mesh(new THREE.BoxGeometry(R * 1.9, R * 1.5, L * 0.26), metal);
-  rec.position.set(0, 0, -L * 0.06);
-  g.add(rec);
-  const rail = new THREE.Mesh(new THREE.BoxGeometry(R * 1.2, R * 0.5, L * 0.18), metalLight);
-  rail.position.set(0, R * 0.9, -L * 0.10);
-  g.add(rail);
+  const add = (geo, material, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    g.add(m);
+    return m;
+  };
 
-  // окно выброса гильз + латунный патрон (деталь, которая читается крупным планом)
-  const eject = new THREE.Mesh(new THREE.BoxGeometry(R * 0.55, R * 0.42, R * 0.95), metal);
-  eject.position.set(R * 0.55, R * 0.32, -L * 0.08);
-  g.add(eject);
-  const casing = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.16, R * 0.16, R * 0.62, 8), brass);
-  casing.rotation.z = Math.PI / 2;
-  casing.position.set(R * 0.92, R * 0.36, -L * 0.08);
-  g.add(casing);
+  // --- рукоять и спусковая скоба (есть у всех) ---
+  const gripLen = kind === 'pistol' ? R * 2.7 : R * 2.2;
+  add(new THREE.BoxGeometry(R * 1.15, gripLen, R * 1.35), dark, 0, -gripLen * 0.42, R * 0.5, -0.24);
+  add(new THREE.BoxGeometry(R * 0.3, R * 0.7, R * 0.9), steel, 0, -R * 1.25, -R * 0.2);
 
-  if (W.slot === 'primary') {
-    // магазин
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(R * 1.15, R * 2.0, R * 1.5), metalLight);
-    mag.position.set(0, -R * 1.5, -L * 0.02);
-    mag.rotation.x = key === 'ak47' ? 0.3 : 0.1;
-    g.add(mag);
-    const magBase = new THREE.Mesh(new THREE.BoxGeometry(R * 1.25, R * 0.28, R * 1.6), metal);
-    magBase.position.set(0, -R * 2.52, key === 'ak47' ? -L * 0.02 - R * 0.6 : -L * 0.02 - R * 0.2);
-    magBase.rotation.x = mag.rotation.x;
-    g.add(magBase);
-    // приклад
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(R * 1.4, R * 1.5, L * 0.24), plastic);
-    stock.position.set(0, -R * 0.35, L * 0.16);
-    g.add(stock);
-    // цевьё
-    const hg = new THREE.Mesh(new THREE.BoxGeometry(R * 1.5, R * 1.2, L * 0.26), plastic);
-    hg.position.set(0, -R * 0.15, -L * 0.48);
-    g.add(hg);
-    if (W.scope) {
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.72, R * 0.72, L * 0.34, 14), metal);
-      tube.rotation.x = Math.PI / 2;
-      tube.position.set(0, R * 1.55, -L * 0.16);
-      g.add(tube);
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(R * 0.68, 14), new THREE.MeshBasicMaterial({ color: 0x54d0ff }));
-      lens.position.set(0, R * 1.55, -L * 0.33);
-      lens.rotation.y = Math.PI;
-      g.add(lens);
+  // ============================ ПИСТОЛЕТЫ ============================
+  if (kind === 'pistol') {
+    // затвор
+    const slide = add(new THREE.BoxGeometry(R * 1.72, R * 0.92, L * 0.98), accent, 0, R * 0.92, -L * 0.44);
+    slide.name = 'slide';
+    // насечки на затворе
+    for (let i = 0; i < 4; i++) add(new THREE.BoxGeometry(R * 1.76, R * 0.5, R * 0.12), dark, 0, R * 0.95, L * 0.02 + i * R * 0.32);
+    // целик и мушка
+    add(new THREE.BoxGeometry(R * 0.95, R * 0.28, R * 0.28), dark, 0, R * 1.52, L * 0.0);
+    add(new THREE.BoxGeometry(R * 0.3, R * 0.3, R * 0.34), dark, 0, R * 1.52, -L * 0.86);
+    // магазин в рукояти
+    add(new THREE.BoxGeometry(R * 0.9, R * (C.mag || 0.15) * 0.85, R * 1.05), steel, 0, -gripLen * 0.86, R * 0.42, -0.24);
+    // выбрасыватель
+    add(new THREE.BoxGeometry(R * 0.3, R * 0.36, R * 1.1), dark, R * 0.86, R * 0.95, -L * 0.42);
+    if (C.suppressor) {
+      const sup = add(new THREE.CylinderGeometry(R * 0.92, R * 0.92, C.suppressor, 16), dark, 0, 0, frontZ - R * 1.4 - C.suppressor / 2);
+      sup.rotation.x = Math.PI / 2;
+    }
+    if (C.shroud) {
+      // вентилируемый кожух TEC-9
+      add(new THREE.BoxGeometry(R * 1.5, R * 1.25, L * 0.5), steel, 0, R * 0.35, -L * 0.42);
+      for (let i = 0; i < 5; i++) {
+        add(new THREE.BoxGeometry(R * 1.56, R * 0.22, R * 0.2), dark, 0, R * 0.38, -L * 0.24 - i * R * 0.72);
+      }
+    }
+    if (C.stock === 'wire') {
+      // складной проволочный приклад
+      add(new THREE.CylinderGeometry(R * 0.16, R * 0.16, R * 4.4, 6), steel, 0, R * 1.15, -L * 0.2);
+      for (const s of [-1, 1]) {
+        const rod = add(new THREE.CylinderGeometry(R * 0.14, R * 0.14, R * 5.0, 6), steel, s * R * 0.6, 0, -L * 0.1);
+        rod.rotation.x = Math.PI / 2;
+        rod.rotation.z = s * 0.25;
+      }
+    }
+    if (C.big) {
+      // массивный ствол Desert Eagle + верхняя планка
+      add(new THREE.BoxGeometry(R * 0.9, R * 0.35, L * 0.6), steel, 0, R * 1.55, -L * 0.42);
+      add(new THREE.CylinderGeometry(R * 0.55, R * 0.55, L * 0.5, 12), accent, 0, R * 0.75, -L * 0.55, Math.PI / 2);
     }
   }
 
-  // рукоять
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(R * 1.1, R * 2.2, R * 1.2), plastic);
-  grip.position.set(0, -R * 1.5, L * 0.04);
-  grip.rotation.x = -0.22;
-  g.add(grip);
+  // ============================ ПП ============================
+  if (kind === 'smg') {
+    // коробчатый ресивер
+    add(new THREE.BoxGeometry(R * 1.85, R * 1.75, L * 0.38), steel, 0, R * 0.5, -L * 0.06);
+    add(new THREE.BoxGeometry(R * 1.3, R * 0.42, L * 0.5), accent, 0, R * 1.48, -L * 0.28);
+    // длинный ствол вперёд
+    add(new THREE.CylinderGeometry(R * 0.55, R * 0.55, L * 0.34, 12), steel, 0, R * 0.35, -L * 0.62, Math.PI / 2);
+    // экстрактор
+    add(new THREE.BoxGeometry(R * 0.35, R * 0.4, R * 1.3), dark, R * 0.9, R * 0.65, -L * 0.2);
+    // магазин
+    if (C.mag === 'drum') {
+      const drum = add(new THREE.CylinderGeometry(R * 1.9, R * 1.9, R * 1.5, 16), steel, 0, -R * 1.15, -L * 0.12);
+      drum.rotation.z = Math.PI / 2;
+      add(new THREE.CylinderGeometry(R * 0.5, R * 0.5, R * 1.6, 10), dark, 0, -R * 1.15, -L * 0.12, 0, 0, Math.PI / 2);
+    } else {
+      const ml = C.mag || 0.3;
+      add(new THREE.BoxGeometry(R * 1.05, R * ml * 2.0, R * 1.3), steel, 0, -R * (ml * 0.9 + 0.5), -L * 0.08, 0.08);
+      add(new THREE.BoxGeometry(R * 1.15, R * 0.22, R * 1.4), dark, 0, -R * (ml * 1.9 + 0.55), -L * 0.08 - R * 0.1, 0.08);
+    }
+    if (C.foregrip) {
+      add(new THREE.BoxGeometry(R * 0.8, R * 1.9, R * 0.9), dark, 0, -R * 0.75, -L * 0.44, 0.12);
+    }
+    if (C.stock === 'solid' || C.stock === 'skeleton') {
+      add(new THREE.BoxGeometry(R * 1.15, R * 1.5, L * 0.30), C.stock === 'skeleton' ? accent : dark, 0, R * 0.35, L * 0.36);
+      add(new THREE.BoxGeometry(R * 1.35, R * 2.0, R * 0.45), dark, 0, R * 0.05, L * 0.52);
+      if (C.stock === 'skeleton') add(new THREE.BoxGeometry(R * 0.9, R * 0.5, L * 0.24), dark, 0, R * 0.35, L * 0.36);
+    } else if (C.stock === 'wire') {
+      // проволочный приклад
+      const rod = add(new THREE.BoxGeometry(R * 0.16, R * 0.16, L * 0.42), steel, 0, R * 0.85, L * 0.36);
+      add(new THREE.BoxGeometry(R * 0.16, R * 1.7, R * 0.16), steel, 0, R * 0.15, L * 0.56);
+      add(new THREE.BoxGeometry(R * 1.0, R * 1.6, R * 0.22), dark, 0, R * 0.15, L * 0.58);
+      rod.position.y = R * 0.9;
+    }
+    if (C.rail) add(new THREE.BoxGeometry(R * 0.8, R * 0.26, L * 0.34), dark, 0, R * 1.82, -L * 0.28);
+  }
 
-  addHands(g, skin, R * 1.5, R * 1.9, -L * 0.36);
+  // ============================ ВИНТОВКИ ============================
+  if (kind === 'rifle') {
+    const recLen = L * 0.30;
+    // ресивер
+    add(new THREE.BoxGeometry(R * 1.85, R * 1.75, recLen), steel, 0, R * 0.5, -L * 0.02);
+    // крышка ресивера / планка
+    add(new THREE.BoxGeometry(R * 1.25, R * 0.42, recLen * 0.9), accent, 0, R * 1.52, -L * 0.02);
+    // выбрасыватель + гильза
+    add(new THREE.BoxGeometry(R * 0.35, R * 0.42, R * 1.2), dark, R * 0.9, R * 0.65, -L * 0.04);
+    // цевьё
+    if (C.woodHG) {
+      add(new THREE.BoxGeometry(R * 1.6, R * 1.4, L * 0.34), wood, 0, R * 0.35, -L * 0.40);
+      add(new THREE.BoxGeometry(R * 1.35, R * 0.5, L * 0.3), wood, 0, R * 1.05, -L * 0.40);
+    } else if (C.handguard) {
+      const hg = add(new THREE.CylinderGeometry(R * 1.22, R * 1.22, L * 0.34, 12), accent, 0, R * 0.42, -L * 0.40);
+      hg.rotation.x = Math.PI / 2;
+      for (let i = 0; i < 4; i++) add(new THREE.BoxGeometry(R * 2.5, R * 0.16, R * 0.22), dark, 0, R * 0.42, -L * 0.28 - i * R * 1.1);
+    }
+    if (C.gasTube) {
+      add(new THREE.CylinderGeometry(R * 0.28, R * 0.28, L * 0.42, 8), steel, 0, R * 1.35, -L * 0.42, Math.PI / 2);
+    }
+    // ствол впереди цевья
+    add(new THREE.CylinderGeometry(R * 0.5, R * 0.5, L * 0.24, 12), steel, 0, R * 0.25, -L * 0.72, Math.PI / 2);
+    add(new THREE.BoxGeometry(R * 0.34, R * 1.15, R * 0.34), dark, 0, R * 1.05, -L * 0.86);
+    // магазин
+    const ml = C.mag || 0.33;
+    const tilt = C.magTilt ?? 0.12;
+    if (C.bullpup) {
+      // магазин позади рукояти
+      add(new THREE.BoxGeometry(R * 1.05, R * ml * 1.6, R * 1.35), steel, 0, -R * (ml * 0.75 + 0.35), L * 0.30, tilt);
+      add(new THREE.BoxGeometry(R * 1.15, R * 0.2, R * 1.45), dark, 0, -R * (ml * 1.55 + 0.35), L * 0.30 - R * 0.15, tilt);
+    } else {
+      add(new THREE.BoxGeometry(R * 1.05, R * ml * 1.75, R * 1.3), steel, 0, -R * (ml * 0.78 + 0.45), -L * 0.08, tilt);
+      add(new THREE.BoxGeometry(R * 1.15, R * 0.22, R * 1.4), dark, 0, -R * (ml * 1.72 + 0.5), -L * 0.08 - R * 0.22, tilt);
+    }
+    // приклад
+    if (C.stock === 'wood') {
+      add(new THREE.BoxGeometry(R * 1.5, R * 1.7, L * 0.32), wood, 0, R * 0.05, L * 0.30, 0.08);
+      add(new THREE.BoxGeometry(R * 1.6, R * 2.0, R * 0.4), dark, 0, -R * 0.1, L * 0.48, 0.08);
+    } else if (C.stock === 'telescopic') {
+      add(new THREE.CylinderGeometry(R * 0.62, R * 0.62, L * 0.26, 10), accent, 0, R * 0.45, L * 0.22, Math.PI / 2);
+      add(new THREE.BoxGeometry(R * 1.4, R * 2.0, R * 0.42), dark, 0, R * 0.0, L * 0.42, 0.08);
+    } else if (C.stock === 'solid') {
+      add(new THREE.BoxGeometry(R * 1.3, R * 1.6, L * 0.28), accent, 0, R * 0.25, L * 0.27);
+      add(new THREE.BoxGeometry(R * 1.42, R * 2.0, R * 0.42), dark, 0, R * 0.0, L * 0.44);
+    } else if (!C.bullpup) {
+      add(new THREE.BoxGeometry(R * 1.25, R * 1.5, L * 0.26), dark, 0, R * 0.25, L * 0.26);
+    }
+    if (C.bullpup) {
+      // бычья компоновка: толстый задник + рукоять для переноски
+      add(new THREE.BoxGeometry(R * 1.7, R * 1.9, L * 0.34), steel, 0, R * 0.4, L * 0.34);
+      add(new THREE.BoxGeometry(R * 1.7, R * 2.1, R * 0.45), dark, 0, R * 0.2, L * 0.52);
+    }
+    if (C.carryHandle) {
+      // рукоять для переноски: две стойки + перекладина
+      for (const zz of [-L * 0.02, -L * 0.28]) add(new THREE.BoxGeometry(R * 0.3, R * 0.75, R * 0.3), accent, 0, R * 2.05, zz);
+      add(new THREE.BoxGeometry(R * 0.4, R * 0.3, L * 0.32), accent, 0, R * 2.45, -L * 0.15);
+    }
+    if (C.scope) {
+      const tube = add(new THREE.CylinderGeometry(R * 0.78, R * 0.78, L * 0.34, 14), dark, 0, R * 2.15, -L * 0.2, Math.PI / 2);
+      add(new THREE.CylinderGeometry(R * 1.0, R * 0.95, R * 0.5, 14), dark, 0, R * 2.15, -L * 0.37, Math.PI / 2);
+      const lens = add(new THREE.CircleGeometry(R * 0.86, 14), lensMat, 0, R * 2.15, -L * 0.37 - R * 0.26 + 0.002, 0, Math.PI);
+      lens.rotation.y = Math.PI;
+      add(new THREE.BoxGeometry(R * 0.26, R * 0.3, R * 0.26), accent, 0, R * 2.95, -L * 0.2);
+      void tube;
+    }
+    if (C.suppressor) {
+      const sup = add(new THREE.CylinderGeometry(R * 0.9, R * 0.9, C.suppressor, 16), dark, 0, R * 0.25, -L * 0.84 - C.suppressor / 2);
+      sup.rotation.x = Math.PI / 2;
+    }
+    if (C.rail) add(new THREE.BoxGeometry(R * 0.7, R * 0.2, L * 0.24), dark, 0, R * 1.78, -L * 0.38);
+  }
+
+  // ============================ ДРОБОВИКИ ============================
+  if (kind === 'shotgun') {
+    const bodyLen = C.short ? L * 0.7 : L * 0.84;
+    // толстый ствол
+    add(new THREE.CylinderGeometry(R * 0.92, R * 0.92, L * 0.9, 14), steel, 0, R * 0.6, -L * 0.44, Math.PI / 2);
+    // подствольный магазин
+    add(new THREE.CylinderGeometry(R * 0.72, R * 0.72, bodyLen * 0.72, 12), dark, 0, -R * 0.55, -L * 0.38, Math.PI / 2);
+    // ресивер
+    add(new THREE.BoxGeometry(R * 1.8, R * 1.9, L * 0.26), steel, 0, R * 0.25, L * 0.02);
+    add(new THREE.BoxGeometry(R * 0.32, R * 0.42, R * 1.1), dark, R * 0.9, R * 0.55, -L * 0.04);
+    // цевьё-помпа или полуавтоматический кожух
+    if (C.pump) {
+      const pump = add(new THREE.CylinderGeometry(R * 1.15, R * 1.15, L * 0.26, 12), wood, 0, -R * 0.2, -L * 0.56, Math.PI / 2);
+      for (let i = 0; i < 5; i++) add(new THREE.TorusGeometry(R * 1.17, R * 0.1, 6, 12), dark, 0, -R * 0.2, -L * 0.46 - i * R * 0.95, Math.PI / 2);
+      void pump;
+    } else if (!C.short) {
+      add(new THREE.BoxGeometry(R * 1.5, R * 1.3, L * 0.3), accent, 0, -R * 0.25, -L * 0.48);
+    }
+    // приклад
+    if (C.stock === 'wood') {
+      add(new THREE.BoxGeometry(R * 1.5, R * 2.0, L * 0.30), wood, 0, -R * 0.1, L * 0.28, 0.16);
+      add(new THREE.BoxGeometry(R * 1.6, R * 2.4, R * 0.4), dark, 0, -R * 0.35, L * 0.46, 0.16);
+    } else if (C.stock === 'solid') {
+      add(new THREE.BoxGeometry(R * 1.3, R * 1.7, L * 0.26), accent, 0, R * 0.25, L * 0.26);
+      add(new THREE.BoxGeometry(R * 1.42, R * 2.2, R * 0.42), dark, 0, R * 0.0, L * 0.42);
+    }
+    if (C.short) {
+      // обрез: короткая рукоять
+      add(new THREE.BoxGeometry(R * 1.3, R * 1.6, R * 0.5), wood, 0, -R * 0.7, L * 0.26, -0.3);
+    }
+    if (C.semi && C.mag) {
+      // коробчатый магазин самозарядного дробовика
+      add(new THREE.BoxGeometry(R * 0.95, R * (C.mag * 2.4), R * 1.3), steel, 0, -R * (C.mag * 1.2 + 0.8), -L * 0.1, 0.1);
+    }
+    // мушка
+    add(new THREE.SphereGeometry(R * 0.28, 8, 6), accent, 0, R * 1.72, -L * 0.86);
+  }
+
+  // ============================ СНАЙПЕРКИ ============================
+  if (kind === 'sniper') {
+    // длинный тонкий ствол
+    add(new THREE.CylinderGeometry(R * 0.62, R * 0.72, L * 0.78, 14), steel, 0, R * 0.5, -L * 0.5, Math.PI / 2);
+    // ресивер
+    add(new THREE.BoxGeometry(R * 1.8, R * 1.8, L * 0.30), steel, 0, R * 0.45, L * 0.0);
+    add(new THREE.BoxGeometry(R * 0.32, R * 0.42, R * 1.2), dark, R * 0.9, R * 0.7, -L * 0.04);
+    // ложа
+    add(new THREE.BoxGeometry(R * 1.45, R * 1.2, L * 0.5), wood, 0, -R * 0.35, -L * 0.3);
+    add(new THREE.BoxGeometry(R * 1.5, R * 1.7, L * 0.26), C.stock === 'solid' ? dark : wood, 0, R * 0.1, L * 0.28, 0.06);
+    add(new THREE.BoxGeometry(R * 1.65, R * 2.2, R * 0.42), dark, 0, -R * 0.15, L * 0.46, 0.06);
+    // щека приклада
+    add(new THREE.BoxGeometry(R * 1.1, R * 0.5, L * 0.2), dark, 0, R * 1.0, L * 0.24);
+    // магазин
+    const ml = C.mag || 0.24;
+    add(new THREE.BoxGeometry(R * 1.05, R * ml * 1.7, R * 1.3), steel, 0, -R * (ml * 0.75 + 0.5), -L * 0.04, 0.08);
+    // затвор с ручкой
+    if (C.bolt) {
+      const bolt = add(new THREE.CylinderGeometry(R * 0.32, R * 0.32, R * 1.5, 8), accent, R * 0.95, R * 0.85, L * 0.07);
+      bolt.rotation.z = Math.PI / 2;
+      add(new THREE.SphereGeometry(R * 0.36, 8, 6), accent, R * 1.72, R * 0.85, L * 0.07);
+    }
+    // дульный тормоз
+    if (C.brake) {
+      add(new THREE.CylinderGeometry(R * 0.85, R * 0.85, R * 2.2, 10), dark, 0, R * 0.5, -L * 0.92, Math.PI / 2);
+      for (let i = 0; i < 3; i++) add(new THREE.BoxGeometry(R * 1.8, R * 0.22, R * 0.22), steel, 0, R * 0.5, -L * 0.88 - i * R * 0.55);
+    }
+    // большая оптика
+    const scopeR = R * 1.15;
+    add(new THREE.CylinderGeometry(scopeR, scopeR, L * 0.42, 16), dark, 0, R * 2.35, -L * 0.14, Math.PI / 2);
+    add(new THREE.CylinderGeometry(scopeR * 1.25, scopeR * 1.05, R * 1.6, 16), dark, 0, R * 2.35, -L * 0.36, Math.PI / 2);
+    add(new THREE.CylinderGeometry(scopeR * 0.95, scopeR * 0.95, R * 0.9, 16), dark, 0, R * 2.35, L * 0.09, Math.PI / 2);
+    const lens1 = add(new THREE.CircleGeometry(scopeR * 1.08, 16), lensMat, 0, R * 2.35, -L * 0.36 - R * 0.82, 0, Math.PI);
+    lens1.rotation.y = Math.PI;
+    const lens2 = add(new THREE.CircleGeometry(scopeR * 0.8, 16), lensMat, 0, R * 2.35, L * 0.135 + 0.001, 0, 0);
+    void lens2;
+    // барабаны поправок
+    add(new THREE.CylinderGeometry(R * 0.34, R * 0.34, R * 0.6, 10), accent, 0, R * 2.35 + scopeR + R * 0.22, -L * 0.12);
+    add(new THREE.CylinderGeometry(R * 0.34, R * 0.34, R * 0.6, 10), accent, R * 0.0 - R * 0.0 + 0, R * 2.35, -L * 0.12, 0, 0, Math.PI / 2);
+    // крепления оптики
+    for (const zz of [-L * 0.04, -L * 0.24]) add(new THREE.BoxGeometry(R * 1.1, R * 0.9, R * 0.55), accent, 0, R * 1.55, zz);
+    if (C.bipod) {
+      for (const s of [-1, 1]) {
+        const leg = add(new THREE.CylinderGeometry(R * 0.18, R * 0.18, L * 0.34, 6), steel, s * R * 1.4, -R * 1.3, -L * 0.5);
+        leg.rotation.z = s * 0.42;
+        leg.rotation.x = -0.25;
+      }
+      add(new THREE.BoxGeometry(R * 2.0, R * 0.4, R * 0.5), dark, 0, -R * 0.25, -L * 0.62);
+    }
+  }
+
+  // ============================ ПУЛЕМЁТЫ ============================
+  if (kind === 'lmg') {
+    // толстый ствол в кожухе
+    add(new THREE.CylinderGeometry(R * 0.85, R * 0.85, L * 0.5, 12), steel, 0, R * 0.5, -L * 0.56, Math.PI / 2);
+    add(new THREE.CylinderGeometry(R * 1.25, R * 1.25, L * 0.3, 12), dark, 0, R * 0.5, -L * 0.38, Math.PI / 2);
+    for (let i = 0; i < 4; i++) add(new THREE.BoxGeometry(R * 2.6, R * 0.18, R * 0.24), dark, 0, R * 0.5, -L * 0.28 - i * R * 1.0);
+    // ресивер
+    add(new THREE.BoxGeometry(R * 1.95, R * 2.0, L * 0.36), steel, 0, R * 0.45, 0.0);
+    add(new THREE.BoxGeometry(R * 0.32, R * 0.42, R * 1.2), dark, R * 0.95, R * 0.7, -L * 0.06);
+    // короб с лентой
+    const ml = C.mag || 0.45;
+    add(new THREE.BoxGeometry(R * 1.7, R * ml * 1.5, R * 1.6), accent, 0, -R * (ml * 0.75 + 0.6), -L * 0.16);
+    add(new THREE.BoxGeometry(R * 1.85, R * 0.24, R * 1.75), dark, 0, -R * (ml * 1.5 + 0.65), -L * 0.16);
+    // лента патронов
+    if (C.belt) {
+      for (let i = 0; i < 4; i++) add(new THREE.CylinderGeometry(R * 0.16, R * 0.16, R * 0.9, 6), mat(0xc9a04a, 0.35, 0.9), R * 0.95, R * 0.45, -L * 0.16 - i * R * 0.5, Math.PI / 2);
+    }
+    // приклад
+    add(new THREE.BoxGeometry(R * 1.45, R * 1.8, L * 0.26), dark, 0, R * 0.15, L * 0.28, 0.06);
+    add(new THREE.BoxGeometry(R * 1.6, R * 2.3, R * 0.42), dark, 0, -R * 0.1, L * 0.45, 0.06);
+    // рукоять для переноски
+    if (C.carryHandle) {
+      for (const zz of [-L * 0.12, -L * 0.34]) add(new THREE.BoxGeometry(R * 0.26, R * 0.7, R * 0.26), accent, 0, R * 1.85, zz);
+      add(new THREE.BoxGeometry(R * 0.36, R * 0.26, L * 0.26), accent, 0, R * 2.2, -L * 0.23);
+    }
+    // сошки
+    if (C.bipod) {
+      for (const s of [-1, 1]) {
+        const leg = add(new THREE.CylinderGeometry(R * 0.17, R * 0.17, L * 0.3, 6), steel, s * R * 1.3, -R * 1.2, -L * 0.6);
+        leg.rotation.z = s * 0.4;
+        leg.rotation.x = -0.3;
+      }
+      add(new THREE.BoxGeometry(R * 1.9, R * 0.4, R * 0.45), dark, 0, -R * 0.25, -L * 0.68);
+    }
+  }
 
   g.traverse((o) => {
     if (o.isMesh) {
-      o.castShadow = false;
-      o.receiveShadow = false;
-      o.frustumCulled = false;
+      o.castShadow = !forView;
+      o.receiveShadow = !forView;
+      o.frustumCulled = !forView;
     }
   });
+  if (forView) addHands(g, skin, R, L, kind);
   return g;
 }
 
-function addHands(g, skin, r, rGrip, frontZ) {
-  // правая рука на рукояти (одна, аккуратная)
-  const h1 = new THREE.Mesh(new THREE.SphereGeometry(r * 0.9, 14, 12), skin);
-  h1.scale.set(0.8, 1.0, 1.15);
-  h1.position.set(r * 0.2, -rGrip * 1.05, rGrip * 0.18);
+function addHands(g, skin, R, L, kind) {
+  // правая рука на рукояти
+  const hr = Math.max(0.028, R * 1.25);
+  const h1 = new THREE.Mesh(new THREE.SphereGeometry(hr, 12, 10), skin);
+  h1.scale.set(0.82, 1.0, 1.15);
+  h1.position.set(hr * 0.25, -hr * 1.1, hr * 0.35);
+  h1.frustumCulled = false;
   g.add(h1);
-  const a1 = new THREE.Mesh(new THREE.CapsuleGeometry(r * 0.5, r * 1.5, 6, 10), skin);
-  a1.position.set(r * 0.7, -rGrip * 1.7, rGrip * 0.85);
-  a1.rotation.set(-1.05, 0, -0.22);
+  const a1 = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.52, hr * 1.6, 5, 8), skin);
+  a1.position.set(hr * 0.8, -hr * 1.8, hr * 1.05);
+  a1.rotation.set(-1.0, 0, -0.22);
+  a1.frustumCulled = false;
   g.add(a1);
+  // левая рука поддерживает цевьё (у длинного оружия)
+  if (kind === 'rifle' || kind === 'smg' || kind === 'shotgun' || kind === 'sniper' || kind === 'lmg') {
+    const fz = -L * 0.42;
+    const h2 = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.95, 12, 10), skin);
+    h2.scale.set(1.0, 0.85, 1.2);
+    h2.position.set(-hr * 0.25, -hr * 0.75, fz);
+    h2.frustumCulled = false;
+    g.add(h2);
+    const a2 = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.5, hr * 1.7, 5, 8), skin);
+    a2.position.set(-hr * 1.0, -hr * 1.9, fz + hr * 1.3);
+    a2.rotation.set(-0.75, 0, 0.42);
+    a2.frustumCulled = false;
+    g.add(a2);
+  }
+}
+
+/**
+ * Слить все меши группы в один: геометрия + вершинные цвета.
+ * Нужно для оружия в руках у ботов и на земле: вместо ~25 draw call на
+ * ствол получаем один (у бойцов 10 стволов → минус ~240 вызовов за кадр).
+ */
+function mergeColored(root) {
+  root.updateMatrixWorld(true);
+  const pos = [], nor = [], col = [];
+  const c = new THREE.Color();
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    g.applyMatrix4(o.matrixWorld);
+    const p = g.attributes.position, n = g.attributes.normal;
+    const m = o.material;
+    c.copy(m && m.color ? m.color : { r: 0.5, g: 0.5, b: 0.5 });
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nor.push(n ? n.getX(i) : 0, n ? n.getY(i) : 1, n ? n.getZ(i) : 0);
+      col.push(c.r, c.g, c.b);
+    }
+    g.dispose();
+  });
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.computeBoundingSphere();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.28 });
+  const mesh = new THREE.Mesh(out, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.geometry) o.geometry.dispose();
+    if (o.material && o.material.dispose) o.material.dispose();
+  });
+  root.clear();
+  root.add(mesh);
+  return root;
+}
+
+export function buildWorldWeapon(key) {
+  const g = buildGunModel(key, false);
+  // нож и гранаты и так из 1-3 деталей — им слияние не нужно, остальным важно
+  const W = WEAPONS[key];
+  if (W && W.slot !== 'knife' && W.slot !== 'grenade') {
+    try { mergeColored(g); } catch { /* оставляем как есть */ }
+  }
+  return g;
+}
+
+/** Вьюмодель от первого лица: тот же ствол, но с руками и без теней. */
+export function buildViewModel(key) {
+  return buildGunModel(key, true);
 }
 
 export function weaponMuzzleOffset(key) {
   const W = WEAPONS[key];
   if (!W) return new THREE.Vector3(0, 0, -0.5);
   if (W.slot === 'knife') return new THREE.Vector3(0, 0, -0.28);
-  const conf = {
-    glock: 0.26, usp: 0.30, p250: 0.28, tec9: 0.32, fiveseven: 0.30, deagle: 0.36,
-    mp9: 0.40, mac10: 0.34, ump: 0.44, bizon: 0.44,
-    galil: 0.56, famas: 0.58, ak47: 0.62, m4a4: 0.62, sg553: 0.64,
-    nova: 0.66, awp: 0.80, ssg08: 0.74, negev: 0.70,
-  }[key] || 0.5;
-  return new THREE.Vector3(0, 0, -conf);
+  const C = GUNS[key];
+  const len = C ? C.len + (C.suppressor || 0) : 0.5;
+  return new THREE.Vector3(0, 0, -len);
 }
 
 export function tracerTexture() {
