@@ -20,164 +20,252 @@ const dust2 = {
   fog: { color: 0xd0b894, density: 0.0045 },
   ground: [0.56, 0.48, 0.36],
   wall: [0.68, 0.58, 0.44],
+  // Лабиринт: закрытые спавны, каждый выход с поворотом, три ломаные линии
+  // (длинная A на востоке, мид в центре, туннели B на западе). Прямых
+  // прострелов длиннее ~22 м нет, дальние точки открываются после поворота.
   rects: [
-    // T spawn и выходы
-    [-8, 28, 28, 46],
-    [18, 18, 34, 34],
-    // длинная A
-    [24, -16, 36, 24],
-    [22, -40, 36, -12],
-    [26, -34, 40, -20],
-    // A site + шорт
-    [8, -40, 24, -20],
-    [0, -18, 16, -6],
-    [8, -24, 20, -12],
-    // мид
-    [-6, -24, 6, 20],
-    [-4, 16, 8, 30],
-    // CT spawn
-    [-26, -46, 4, -30],
-    [0, -34, 12, -26],
+    // CT spawn (Г-образная комната)
+    [-8, -44, 7.98, -40.02],
+    [-8, -40, 3.98, -32.02],
+    [-8, -48, 3.98, -44.02],
+    // CT -> A: дверь на восток, коридор, поворот на юг
+    [4, -44, 11.98, -40.02],
+    [8, -40, 11.98, -32.02],
+    // A site
+    [8, -32, 35.98, -20.02],
+    // CT -> B: дверь на запад, коридор, поворот на юг
+    [-16, -44, -8.02, -40.02],
+    [-16, -40, -12.02, -32.02],
     // B site
-    [-40, -34, -14, -12],
-    [-36, -16, -18, -4],
-    // B туннели
-    [-42, -8, -26, 24],
-    [-34, 18, -6, 32],
-    // коннектор CT -> B
-    [-32, -40, -18, -20],
-    // мид -> B (нижний туннель)
-    [-26, -10, -8, 2],
+    [-40, -32, -12.02, -20.02],
+    // CT -> мид: из спавна на юг, на восток, вниз
+    [-8, -32, -4.02, -28.02],
+    [-8, -28, 3.98, -24.02],
+    [0, -24, 3.98, -16.02],
+    // мид-верх
+    [-12, -20, 3.98, -12.02],
+    // шорт (мид-верх -> A): восток, вверх, в торец A
+    [4, -16, 11.98, -12.02],
+    [8, -20, 11.98, -16.02],
+    // мид (ломаная)
+    [-8, -12, 7.98, -8.02],
+    [4, -8, 7.98, 3.98],
+    [-12, 4, 7.98, 7.98],
+    [-12, 8, -8.02, 23.98],
+    [-12, 24, 3.98, 27.98],
+    [-4, 28, 3.98, 31.98],
+    // T spawn
+    [-8, 32, 7.98, 43.98],
+    // длинная A (восток): тамбур, вверх, восток, вверх, запад, к A
+    [8, 32, 19.98, 35.98],
+    [16, 20, 19.98, 31.98],
+    [16, 12, 35.98, 15.98],
+    [32, -4, 35.98, 11.98],
+    [16, -4, 35.98, -0.02],
+    [16, -20, 19.98, -4.02],
+    // туннели B (запад): тамбур, вверх, запад, вверх, восток, к B
+    [-20, 32, -8.02, 35.98],
+    [-20, 16, -16.02, 31.98],
+    [-36, 12, -16.02, 15.98],
+    [-36, -12, -32.02, 11.98],
+    [-36, -12, -20.02, -8.02],
+    [-28, -20, -20.02, -12.02],
   ],
   sites: [
-    { key: 'A', name: 'A', x: 20, z: -30, r: 7.5 },
-    { key: 'B', name: 'B', x: -28, z: -22, r: 7.5 },
+    { key: 'A', name: 'A', x: 22, z: -26, r: 7.8 },
+    { key: 'B', name: 'B', x: -26, z: -26, r: 7.8 },
   ],
   spawns: {
     // yaw 0 смотрит в -Z (в центр карты с юга), yaw π — в +Z (с севера)
-    t: { x: 14, z: 38, yaw: 0 },
-    ct: { x: -14, z: -38, yaw: Math.PI },
+    t: { x: -2, z: 38, yaw: 0 },
+    ct: { x: -2, z: -38, yaw: Math.PI },
   },
   props: [
-    // A site: ящики, платформа
-    { t: 'crate', x: 16, z: -32, s: 1.6 },
-    { t: 'crate', x: 17.8, z: -32.4, s: 1.6, y: 1.6 },
-    { t: 'crate', x: 16.6, z: -32.1, s: 1.4, y: 3.0 },
-    { t: 'crate', x: 24.5, z: -35, s: 1.8 },
-    { t: 'crate', x: 9.5, z: -37, s: 1.6 },
-    { t: 'barrel', x: 27, z: -27 },
-    { t: 'barrel', x: 12.4, z: -24.5 },
-    // A site: платформа и укрытия (настоящая структура точки)
-    { t: 'platform', x: 21, z: -38, w: 5, d: 3, h: 0.55 },
-    { t: 'wall', x: 12, z: -27, w: 4.5, d: 0.8, h: 1.7 },
-    { t: 'wall', x: 27.5, z: -33, w: 0.8, d: 4, h: 1.7 },
-    { t: 'window', x: 28, z: -22, w: 3.4, sill: 1.1, top: 2.5 },
-    // long doors
-    { t: 'crate', x: 26, z: 6, s: 1.5 },
-    { t: 'crate', x: 33.4, z: 2, s: 1.6 },
-    { t: 'door', x: 29, z: -6, w: 3.0, rot: 0 },
-    { t: 'wall', x: 33, z: -12, w: 0.8, d: 5, h: 1.8 },
-    // mid
-    { t: 'crate', x: -3, z: 4, s: 1.4 },
-    { t: 'crate', x: 3.4, z: -14, s: 1.5 },
-    { t: 'barrel', x: -5, z: 12 },
-    { t: 'wall', x: 0, z: 14, w: 5, d: 0.8, h: 1.6 },
-    { t: 'door', x: 0, z: -2, w: 3.2, rot: 0 },
-    // B site
-    { t: 'crate', x: -34, z: -26, s: 1.8 },
-    { t: 'crate', x: -34, z: -24, s: 1.6, y: 1.8 },
-    { t: 'crate', x: -20, z: -30, s: 1.6 },
-    { t: 'barrel', x: -18, z: -16 },
-    { t: 'barrel', x: -38, z: -18 },
-    { t: 'platform', x: -30, z: -32, w: 4.5, d: 3, h: 0.55 },
-    { t: 'wall', x: -24, z: -18, w: 4, d: 0.8, h: 1.7 },
-    { t: 'window', x: -40, z: -26, w: 3.2, sill: 1.0, top: 2.4 },
-    // T spawn
-    { t: 'crate', x: 22, z: 42, s: 1.6 },
-    { t: 'crate', x: -2, z: 40, s: 1.5 },
-    { t: 'platform', x: 8, z: 40, w: 4, d: 4, h: 0.55 },
-    // CT spawn
-    { t: 'crate', x: -22, z: -34, s: 1.6 },
-    { t: 'door', x: -8, z: -30, w: 3.0, rot: 0 },
-    // --- детализация: песчаный город ---
-    // T spawn
-    { t: 'awning', x: 14, z: 29.6, w: 7, d: 2.6, rot: 0 },
-    { t: 'palm', x: -5, z: 44, s: 1.0 },
-    { t: 'palm', x: 25.5, z: 31, s: 0.9 },
-    { t: 'crateStack', x: 26, z: 37, s: 1.4 },
-    { t: 'lamp', x: 0, z: 29.3, rot: 0 },
-    { t: 'lamp', x: 18.5, z: 20, rot: 0 },
-    { t: 'sign', x: 18, z: 29, rot: 0, dir: 'right' },
-    { t: 'sack', x: -6.4, z: 32 },
-    { t: 'palette', x: 10, z: 44.5, s: 1.2 },
-    { t: 'banner', x: -7.6, z: 38, rot: Math.PI / 2, w: 1.6, h: 2.2 },
-    { t: 'crateStack', x: 4, z: 43, s: 1.3 },
-    // long A (коридор 12 м)
-    { t: 'awning', x: 34.4, z: 10, w: 5, d: 2.2, rot: Math.PI },
-    { t: 'banner', x: 25, z: 4, rot: -Math.PI / 2, w: 1.5, h: 2.1 },
-    { t: 'lamp', x: 34.5, z: 16, rot: Math.PI },
-    { t: 'pipe', x: 25.2, z: 18, len: 4.2, rot: Math.PI / 2 },
-    { t: 'rubble', x: 25.4, z: -9.5, s: 1.1 },
-    { t: 'sack', x: 35, z: -2 },
-    { t: 'palette', x: 25, z: 9, s: 1.0 },
-    { t: 'doorFrame', x: 29, z: 22, w: 3.4, rot: 0 },
-    // A site
-    { t: 'palm', x: 9.6, z: -38.6, s: 1.1 },
-    { t: 'stairs', x: 21, z: -35.9, w: 2.4, d: 1.2, h: 0.55 },
-    { t: 'banner', x: 23.4, z: -30, rot: -Math.PI / 2, w: 1.6, h: 2.3 },
-    { t: 'lamp', x: 23.5, z: -25, rot: Math.PI / 2 },
-    { t: 'crateStack', x: 13.5, z: -37, s: 1.3 },
-    { t: 'sack', x: 9.4, z: -31 },
-    { t: 'sign', x: 16.5, z: -21.5, rot: 0, dir: 'left' },
-    { t: 'carpet', x: 19, z: -28, w: 2.4, d: 3.2, rot: 0 },
-    { t: 'rubble', x: 23, z: -39, s: 1.0 },
-    // mid
-    { t: 'awning', x: -5.2, z: 8, w: 4, d: 1.8, rot: Math.PI / 2 },
-    { t: 'sign', x: 5, z: 18, rot: Math.PI / 2, dir: 'up' },
-    { t: 'pipe', x: -5.3, z: 2, len: 4.2, rot: Math.PI / 2 },
-    { t: 'lamp', x: 5.4, z: 10, rot: -Math.PI / 2 },
-    { t: 'rubble', x: 4.8, z: -20, s: 0.9 },
-    { t: 'banner', x: -5.5, z: -8, rot: Math.PI / 2, w: 1.4, h: 2.0 },
-    { t: 'palette', x: -4.8, z: 18, s: 0.9 },
-    // B site
-    { t: 'palm', x: -39, z: -33, s: 1.0 },
-    { t: 'palm', x: -15.4, z: -13.4, s: 0.9 },
-    { t: 'crateStack', x: -36, z: -28, s: 1.5 },
-    { t: 'sack', x: -16, z: -32.4 },
-    { t: 'awning', x: -28, z: -33.4, w: 6, d: 2.4, rot: 0 },
-    { t: 'lamp', x: -20, z: -33.4, rot: 0 },
-    { t: 'stairs', x: -30, z: -29.9, w: 2.4, d: 1.2, h: 0.55 },
-    { t: 'balcony', x: -39.6, z: -23, rot: Math.PI / 2, w: 3.4 },
-    { t: 'carpet', x: -39.94, z: -24, rot: Math.PI / 2, w: 1.8, h: 2.6, wall: true },
-    { t: 'banner', x: -24, z: -33.94, rot: 0, w: 1.6, h: 2.2 },
-    { t: 'sign', x: -29, z: -13.5, rot: 0, dir: 'down' },
-    // B tunnels
-    { t: 'awning', x: -40.4, z: 10, w: 5, d: 2.2, rot: Math.PI },
-    { t: 'lamp', x: -40.4, z: 16, rot: Math.PI },
-    { t: 'crateStack', x: -40.4, z: -4, s: 1.3 },
-    { t: 'pipe', x: -26.2, z: 20, len: 4.2, rot: Math.PI / 2 },
-    { t: 'rubble', x: -27.2, z: -6, s: 1.0 },
-    { t: 'palm', x: -40.4, z: 22.4, s: 0.9 },
-    { t: 'banner', x: -26.5, z: 6, rot: -Math.PI / 2, w: 1.5, h: 2.1 },
-    // CT spawn
-    { t: 'palm', x: -24, z: -44.4, s: 1.0 },
-    { t: 'crateStack', x: -10, z: -44.4, s: 1.4 },
-    { t: 'lamp', x: -8, z: -45.4, rot: 0 },
-    { t: 'sack', x: -25, z: -32 },
-    { t: 'banner', x: 2.6, z: -38, rot: -Math.PI / 2, w: 1.5, h: 2.1 },
-    { t: 'carpet', x: -15, z: -38, w: 2.6, d: 3.6, rot: 0 },
-    { t: 'sign', x: -22, z: -30.6, rot: Math.PI, dir: 'left' },
-    // коннектор CT -> B
-    { t: 'lamp', x: -31.6, z: -36, rot: Math.PI / 2 },
-    { t: 'pipe', x: -18.6, z: -30, len: 4.2, rot: Math.PI / 2 },
-    { t: 'rubble', x: -19, z: -37, s: 1.0 },
-    { t: 'banner', x: -25, z: -39.4, rot: 0, w: 1.5, h: 2.1 },
-    { t: 'crateStack', x: -19, z: -22, s: 1.3 },
-    { t: 'doorFrame', x: -29, z: -24, w: 3.4, rot: Math.PI / 2 },
+    // --- T spawn ---
+    { t: 'crateStack', x: 5.6, z: 41.6, s: 1.3 },
+    { t: 'crate', x: -6.0, z: 42.0, s: 1.5 },
+    { t: 'palm', x: -6.8, z: 42.6, s: 0.9 },
+    { t: 'crate', x: 6.7, z: 36.6, s: 1.2 },
+    { t: 'awning', x: -2, z: 42.6, w: 6, d: 2.4, rot: Math.PI },
+    { t: 'lamp', x: -2, z: 43.4, rot: Math.PI },
+    { t: 'banner', x: 7.6, z: 39, rot: -Math.PI / 2, w: 1.5, h: 2.2 },
+    { t: 'sign', x: 5.8, z: 39.5, dir: 'left' },
+    { t: 'palette', x: 0.5, z: 42.8, s: 1.0 },
+    { t: 'sack', x: -6.6, z: 36.8 },
+    { t: 'doorFrame', x: 0, z: 32.4, w: 3.4, rot: 0 },
+    // --- длинная A ---
+    { t: 'crate', x: 18.6, z: 34.8, s: 1.3 },
+    { t: 'lamp', x: 10.4, z: 35.4, rot: Math.PI },
+    { t: 'sign', x: 12, z: 33.0, dir: 'up' },
+    { t: 'crate', x: 19.0, z: 27, s: 1.3 },
+    { t: 'banner', x: 16.4, z: 24, rot: Math.PI / 2, w: 1.4, h: 2.2 },
+    { t: 'pipe', x: 19.4, z: 23, len: 3.6, rot: Math.PI / 2 },
+    { t: 'crate', x: 18, z: 13.0, s: 1.4 },
+    { t: 'crate', x: 30.5, z: 13.2, s: 1.3 },
+    { t: 'awning', x: 25, z: 13.8, w: 5, d: 2.2, rot: Math.PI },
+    { t: 'wall', x: 23, z: 15.2, w: 3.0, d: 0.8, h: 1.6 },
+    { t: 'crate', x: 34.8, z: 7, s: 1.4 },
+    { t: 'lamp', x: 32.4, z: 4, rot: Math.PI / 2 },
+    { t: 'banner', x: 35.7, z: 0, rot: -Math.PI / 2, w: 1.5, h: 2.1 },
+    { t: 'crate', x: 22, z: -3.0, s: 1.3 },
+    { t: 'crate', x: 30, z: -3.0, s: 1.3 },
+    { t: 'wall', x: 26, z: -3.4, w: 3.0, d: 0.8, h: 1.7 },
+    { t: 'crate', x: 19.2, z: -10, s: 1.2 },
+    { t: 'lamp', x: 16.4, z: -12, rot: Math.PI / 2 },
+    { t: 'banner', x: 19.7, z: -7, rot: -Math.PI / 2, w: 1.4, h: 2.1 },
+    { t: 'rubble', x: 17, z: -17, s: 0.9 },
+    { t: 'doorFrame', x: 18, z: -20.3, w: 3.6, rot: 0 },
+    // --- A site ---
+    { t: 'platform', x: 28, z: -26, w: 5, d: 3, h: 0.55 },
+    { t: 'stairs', x: 28, z: -23.8, w: 2.4, d: 1.2, h: 0.55 },
+    { t: 'wall', x: 22, z: -27.8, w: 4.5, d: 0.8, h: 1.7 },
+    { t: 'wall', x: 13, z: -29, w: 0.8, d: 4.0, h: 1.7 },
+    { t: 'crate', x: 11, z: -24, s: 1.6 },
+    { t: 'crate', x: 12.2, z: -22.6, s: 1.4 },
+    { t: 'crateStack', x: 31, z: -29.5, s: 1.4 },
+    { t: 'crate', x: 33.5, z: -22.5, s: 1.5 },
+    { t: 'barrel', x: 10, z: -30.5 },
+    { t: 'barrel', x: 25, z: -21.2 },
+    { t: 'barrel', x: 18, z: -30.5 },
+    { t: 'crate', x: 15, z: -22, s: 1.3 },
+    { t: 'palm', x: 9.5, z: -31, s: 1.0 },
+    { t: 'awning', x: 28, z: -30.4, w: 6, d: 2.4, rot: Math.PI },
+    { t: 'lamp', x: 8.7, z: -31.4, rot: Math.PI / 2},
+    { t: 'lamp', x: 35.3, z: -25, rot: -Math.PI / 2},
+    { t: 'sign', x: 20, z: -30, dir: 'up' },
+    { t: 'banner', x: 8.4, z: -26, rot: Math.PI / 2, w: 1.6, h: 2.3 },
+    { t: 'carpet', x: 26, z: -26, w: 2.4, d: 3.2, rot: 0 },
+    { t: 'crateStack', x: 35, z: -31, s: 1.3 },
+    { t: 'rubble', x: 34.5, z: -21, s: 1.0 },
+    { t: 'palette', x: 14, z: -30.2, s: 1.0 },
+    { t: 'sack', x: 30, z: -20.8 },
+    // --- CT spawn ---
+    { t: 'crate', x: -6.2, z: -46.6, s: 1.5 },
+    { t: 'crate', x: 2.2, z: -46.6, s: 1.4 },
+    { t: 'crate', x: -7.0, z: -37, s: 1.2 },
+    { t: 'palm', x: 2.2, z: -37, s: 1.0 },
+    { t: 'carpet', x: 0, z: -42, w: 2.6, d: 3.6, rot: 0 },
+    { t: 'lamp', x: -2, z: -47.3, rot: 0},
+    { t: 'banner', x: -8.1, z: -40.7, rot: Math.PI, w: 1.5, h: 2.1 },
+    { t: 'crateStack', x: -6.8, z: -34.8, s: 1.3 },
+    { t: 'sign', x: 3, z: -38, dir: 'down' },
+    { t: 'awning', x: -2, z: -46.2, w: 5, d: 2.2, rot: Math.PI },
+    { t: 'doorFrame', x: -6, z: -32.3, w: 3.4, rot: 0 },
+    // --- CT -> A ---
+    { t: 'banner', x: 11.7, z: -42, rot: -Math.PI / 2, w: 1.4, h: 2.1 },
+    { t: 'crate', x: 10.8, z: -36.2, s: 1.2 },
+    { t: 'lamp', x: 8.3, z: -37, rot: Math.PI / 2 },
+    // --- CT -> B ---
+    { t: 'lamp', x: -12.4, z: -36, rot: -Math.PI / 2 },
+    { t: 'crate', x: -15.2, z: -34, s: 1.0 },
+    { t: 'banner', x: -15.9, z: -37, rot: Math.PI / 2, w: 1.4, h: 2.0 },
+    { t: 'crate', x: -15.4, z: -42.8, s: 1.2 },
+    { t: 'doorFrame', x: -14, z: -32.3, w: 3.6, rot: 0 },
+    // --- CT -> мид ---
+    { t: 'crate', x: -6.8, z: -29.6, s: 1.2 },
+    { t: 'banner', x: -7.7, z: -30, rot: Math.PI / 2, w: 1.3, h: 2.0 },
+    { t: 'pipe', x: -7.4, z: -26.5, len: 3.6, rot: Math.PI / 2 },
+    { t: 'crate', x: 2.8, z: -25.6, s: 1.2 },
+    { t: 'sign', x: 2, z: -24, dir: 'down' },
+    // --- мид-верх + шорт ---
+    { t: 'crate', x: -10.8, z: -13.2, s: 1.3 },
+    { t: 'crate', x: -3, z: -13.2, s: 1.3 },
+    { t: 'lamp', x: -11.4, z: -16, rot: Math.PI / 2 },
+    { t: 'carpet', x: -6, z: -16, w: 2.4, d: 3.0, rot: 0 },
+    { t: 'rubble', x: -8, z: -18.5, s: 0.9 },
+    { t: 'crate', x: 10.8, z: -13.0, s: 1.2 },
+    { t: 'lamp', x: 8.4, z: -18, rot: Math.PI / 2 },
+    { t: 'doorFrame', x: 10, z: -20.3, w: 3.6, rot: 0 },
+    // --- мид ---
+    { t: 'crate', x: 6.8, z: -10.8, s: 1.3 },
+    { t: 'barrel', x: -6.8, z: -8.8 },
+    { t: 'door', x: -2, z: -12, w: 3.6, rot: 0 },
+    { t: 'lamp', x: -7.4, z: -10, rot: Math.PI / 2 },
+    { t: 'sign', x: 4, z: -10, dir: 'up' },
+    { t: 'crate', x: 6.8, z: -4, s: 1.2 },
+    { t: 'lamp', x: 7.4, z: 0, rot: -Math.PI / 2 },
+    { t: 'banner', x: 4.3, z: -6, rot: Math.PI / 2, w: 1.3, h: 2.0 },
+    { t: 'crate', x: -10.5, z: 6.8, s: 1.3 },
+    { t: 'crate', x: 6.8, z: 6.8, s: 1.3 },
+    { t: 'wall', x: -2, z: 4.6, w: 4.0, d: 0.8, h: 1.5 },
+    { t: 'barrel', x: 3.6, z: 7.0 },
+    { t: 'carpet', x: -7, z: 6, w: 2.4, d: 3.0, rot: 0 },
+    { t: 'lamp', x: -11.4, z: 6, rot: Math.PI / 2 },
+    { t: 'sign', x: -2, z: 6, dir: 'right' },
+    { t: 'crate', x: -10.8, z: 12, s: 1.2 },
+    { t: 'crate', x: -9.2, z: 18, s: 1.1 },
+    { t: 'pipe', x: -8.4, z: 14, len: 3.6, rot: Math.PI / 2 },
+    { t: 'banner', x: -11.7, z: 20, rot: Math.PI / 2, w: 1.3, h: 2.0 },
+    { t: 'lamp', x: -8.4, z: 22, rot: -Math.PI / 2 },
+    { t: 'rubble', x: -10.5, z: 22.5, s: 0.8 },
+    { t: 'crate', x: -10.8, z: 26.8, s: 1.3 },
+    { t: 'crate', x: 2.5, z: 27.2, s: 1.2 },
+    { t: 'lamp', x: -11.4, z: 25, rot: Math.PI / 2 },
+    { t: 'awning', x: -8, z: 27.2, w: 5, d: 2.2, rot: Math.PI },
+    { t: 'sign', x: 0, z: 25, dir: 'up' },
+    { t: 'crate', x: 3.0, z: 29.5, s: 1.1 },
+    { t: 'lamp', x: 3.4, z: 31, rot: -Math.PI / 2 },
+    { t: 'banner', x: -3.7, z: 30, rot: Math.PI / 2, w: 1.3, h: 2.0 },
+    // --- туннели B ---
+    { t: 'crate', x: -18.8, z: 34.8, s: 1.3 },
+    { t: 'crate', x: -9.8, z: 33.0, s: 1.2 },
+    { t: 'lamp', x: -19.4, z: 34, rot: Math.PI / 2 },
+    { t: 'sign', x: -13, z: 34, dir: 'left' },
+    { t: 'crate', x: -19.4, z: 24, s: 1.2 },
+    { t: 'crate', x: -16.8, z: 29, s: 1.1 },
+    { t: 'lamp', x: -16.4, z: 20, rot: -Math.PI / 2 },
+    { t: 'banner', x: -19.7, z: 18, rot: Math.PI / 2, w: 1.3, h: 2.0 },
+    { t: 'pipe', x: -19.4, z: 27, len: 3.6, rot: Math.PI / 2 },
+    { t: 'crate', x: -34.5, z: 15.0, s: 1.3 },
+    { t: 'crate', x: -28, z: 12.8, s: 1.3 },
+    { t: 'crate', x: -20, z: 15.0, s: 1.2 },
+    { t: 'wall', x: -24, z: 15.2, w: 3.0, d: 0.8, h: 1.6 },
+    { t: 'awning', x: -30, z: 13.8, w: 5, d: 2.2, rot: 0 },
+    { t: 'lamp', x: -35.4, z: 14, rot: Math.PI / 2 },
+    { t: 'lamp', x: -16.4, z: 14, rot: -Math.PI / 2 },
+    { t: 'banner', x: -32.3, z: 15.3, rot: Math.PI, w: 1.4, h: 2.0 },
+    { t: 'rubble', x: -22, z: 13.2, s: 0.9 },
+    { t: 'sign', x: -26, z: 14, dir: 'left' },
+    { t: 'crate', x: -35.4, z: 4, s: 1.2 },
+    { t: 'crate', x: -32.8, z: -2, s: 1.1 },
+    { t: 'lamp', x: -32.4, z: 8, rot: -Math.PI / 2 },
+    { t: 'banner', x: -35.7, z: 0, rot: Math.PI / 2, w: 1.4, h: 2.0 },
+    { t: 'pipe', x: -35.4, z: -6, len: 3.6, rot: Math.PI / 2 },
+    { t: 'crate', x: -33.5, z: -11.0, s: 1.3 },
+    { t: 'crate', x: -27, z: -9.0, s: 1.2 },
+    { t: 'lamp', x: -30, z: -11.6, rot: 0},
+    { t: 'carpet', x: -25, z: -10, w: 2.2, d: 2.8, rot: 0 },
+    { t: 'crate', x: -27.2, z: -17, s: 1.2 },
+    { t: 'lamp', x: -20.4, z: -16, rot: -Math.PI / 2 },
+    { t: 'banner', x: -27.7, z: -14, rot: Math.PI / 2, w: 1.3, h: 2.0 },
+    { t: 'rubble', x: -21.5, z: -18.5, s: 0.8 },
+    { t: 'doorFrame', x: -24, z: -20.3, w: 3.6, rot: 0 },
+    // --- B site ---
+    { t: 'platform', x: -16, z: -27, w: 4.5, d: 3, h: 0.55 },
+    { t: 'stairs', x: -16, z: -25.2, w: 2.4, d: 1.2, h: 0.55 },
+    { t: 'wall', x: -22, z: -28.5, w: 4.5, d: 0.8, h: 1.7 },
+    { t: 'wall', x: -30, z: -22, w: 0.8, d: 3.5, h: 1.7 },
+    { t: 'crateStack', x: -37, z: -29.5, s: 1.5 },
+    { t: 'crate', x: -25, z: -30.5, s: 1.6 },
+    { t: 'crate', x: -26.4, z: -30.6, s: 1.4 },
+    { t: 'barrel', x: -14, z: -30.5 },
+    { t: 'barrel', x: -33, z: -21.2 },
+    { t: 'crate', x: -20.5, z: -21.3, s: 1.4 },
+    { t: 'palm', x: -38.8, z: -21.5, s: 0.9 },
+    { t: 'palm', x: -13.2, z: -31.2, s: 0.9 },
+    { t: 'awning', x: -28, z: -31.2, w: 6, d: 2.4, rot: Math.PI },
+    { t: 'lamp', x: -39.4, z: -26, rot: Math.PI / 2 },
+    { t: 'lamp', x: -12.6, z: -24, rot: -Math.PI / 2 },
+    { t: 'banner', x: -28, z: -31.7, rot: 0, w: 1.6, h: 2.2 },
+    { t: 'carpet', x: -22, z: -24, w: 2.4, d: 3.2, rot: 0 },
+    { t: 'sack', x: -24, z: -21.3 },
+    { t: 'crateStack', x: -13.5, z: -28, s: 1.2 },
+    { t: 'rubble', x: -38, z: -24, s: 1.0 },
+    { t: 'palette', x: -19, z: -26, s: 1.0 },
   ],
   signs: [
-    { text: 'A', x: 20, z: -30 },
-    { text: 'B', x: -28, z: -22 },
+    { text: 'A', x: 22, z: -26 },
+    { text: 'B', x: -26, z: -26 },
   ],
 };
 
@@ -192,138 +280,256 @@ const anubis = {
   fog: { color: 0xc8b294, density: 0.005 },
   ground: [0.48, 0.44, 0.36],
   wall: [0.72, 0.64, 0.50],
+  // Те же принципы: закрытые спавны, повороты, короткие прострелы.
+  // Длинная A на востоке, канал с мостом в центре, западные туннели к B.
   rects: [
-    // T spawn (юг)
-    [-16, 26, 18, 44],
-    [-30, 20, -6, 34],
-    // канал по центру
-    [-6, -16, 6, 32],
-    [-2, -34, 8, -10],
-    // A (северо-восток): храм
-    [10, -42, 36, -18],
-    [6, -24, 18, -8],
-    [16, -18, 28, -6],
-    // B (северо-запад)
-    [-40, -36, -10, -14],
-    [-30, -18, -12, 0],
-    [-34, 0, -14, 18],
-    // коннектор CT
-    [-10, -46, 12, -32],
-    // мост через канал
-    [-8, -6, 10, 2],
+    // CT spawn (Г-образная комната)
+    [-8, -44, 7.98, -40.02],
+    [-8, -40, 3.98, -32.02],
+    [-8, -48, 3.98, -44.02],
+    // CT -> A: дверь, коридор, поворот на юг
+    [4, -44, 11.98, -40.02],
+    [8, -40, 11.98, -32.02],
+    // A site (храм, восток)
+    [8, -32, 31.98, -20.02],
+    // CT -> B: дверь, коридор, поворот на юг
+    [-16, -44, -8.02, -40.02],
+    [-16, -40, -12.02, -32.02],
+    // B site (храм, запад)
+    [-40, -32, -12.02, -20.02],
+    // CT -> мид: из спавна на юг, на восток, вниз к мосту
+    [-8, -32, -4.02, -28.02],
+    [-8, -28, -0.02, -24.02],
+    [-4, -24, -0.02, -16.02],
+    // мост / мид-верх (стена между ним и B site)
+    [-16, -16, -0.02, -12.02],
+    // шорт A (мост -> A): восток, юг, восток, север в A
+    [0, -16, 3.98, -8.02],
+    [0, -12, 11.98, -8.02],
+    [8, -20, 11.98, -8.02],
+    // T spawn
+    [-8, 32, 7.98, 43.98],
+    // восток -> длинная A: тамбур, вверх, восток, вверх, запад, к A
+    [8, 32, 19.98, 35.98],
+    [16, 20, 19.98, 31.98],
+    [16, 12, 23.98, 15.98],
+    [20, 0, 23.98, 11.98],
+    [16, -4, 23.98, -0.02],
+    [16, -20, 19.98, -0.02],
+    // запад: тамбур, вверх, развилка (запад -> B, восток -> канал)
+    [-16, 32, -8.02, 35.98],
+    [-16, 16, -12.02, 31.98],
+    // канал (ломаная) к мосту
+    [-16, 16, -0.02, 19.98],
+    [-4, 4, -0.02, 15.98],
+    [-16, 4, -0.02, 7.98],
+    [-16, -8, -12.02, 3.98],
+    [-16, -8, -0.02, -4.02],
+    [-4, -16, -0.02, -8.02],
+    // западная ветка туннелей к B
+    [-32, 16, -12.02, 19.98],
+    [-32, 4, -28.02, 15.98],
+    [-44, 4, -28.02, 7.98],
+    [-44, -16, -40.02, 3.98],
+    [-44, -16, -28.02, -12.02],
+    [-36, -20, -28.02, -16.02],
   ],
   sites: [
-    { key: 'A', name: 'A', x: 24, z: -30, r: 8 },
-    { key: 'B', name: 'B', x: -26, z: -24, r: 8 },
+    { key: 'A', name: 'A', x: 20, z: -26, r: 7.8 },
+    { key: 'B', name: 'B', x: -26, z: -26, r: 7.8 },
   ],
   spawns: {
-    t: { x: 0, z: 38, yaw: 0 },
-    ct: { x: 0, z: -40, yaw: Math.PI },
+    t: { x: -2, z: 38, yaw: 0 },
+    ct: { x: -2, z: -38, yaw: Math.PI },
   },
   props: [
-    { t: 'crate', x: 20, z: -34, s: 1.8 },
-    { t: 'crate', x: 21.8, z: -34.4, s: 1.6, y: 1.8 },
-    { t: 'crate', x: 30, z: -24, s: 1.7 },
-    { t: 'crate', x: 12, z: -38, s: 1.6 },
-    { t: 'column', x: 16, z: -26 },
-    { t: 'column', x: 30, z: -36 },
-    { t: 'barrel', x: 34, z: -30 },
-    { t: 'platform', x: 27, z: -36, w: 4, d: 3.4, h: 0.55 },
-    { t: 'wall', x: 18, z: -20, w: 4.5, d: 0.8, h: 1.7 },
-    { t: 'window', x: 35, z: -24, w: 3.2, sill: 1.1, top: 2.5 },
-    { t: 'crate', x: -18, z: -28, s: 1.8 },
-    { t: 'crate', x: -18, z: -26, s: 1.6, y: 1.8 },
-    { t: 'crate', x: -34, z: -30, s: 1.7 },
-    { t: 'column', x: -30, z: -18 },
-    { t: 'column', x: -14, z: -32 },
-    { t: 'barrel', x: -20, z: -14 },
-    { t: 'platform', x: -26, z: -30, w: 4, d: 3.2, h: 0.55 },
-    { t: 'door', x: -22, z: -12, w: 3.0, rot: 0 },
-    { t: 'wall', x: -38, z: -22, w: 0.8, d: 4.5, h: 1.8 },
-    { t: 'crate', x: 2, z: 10, s: 1.5 },
-    { t: 'crate', x: -4, z: -12, s: 1.4 },
-    { t: 'door', x: 0, z: -2, w: 3.2, rot: 0 },
-    { t: 'crate', x: 10, z: 32, s: 1.6 },
-    { t: 'crate', x: -10, z: 32, s: 1.5 },
-    { t: 'window', x: 0, z: 26, w: 3.4, sill: 1.1, top: 2.5 },
-    // --- детализация: египетский храм ---
-    // T spawn
-    { t: 'obelisk', x: -14.6, z: 40, s: 1.0 },
-    { t: 'obelisk', x: 16.6, z: 40, s: 1.0 },
-    { t: 'palm', x: -8, z: 43, s: 1.1 },
-    { t: 'palm', x: 12, z: 43, s: 1.0 },
-    { t: 'frieze', x: 1, z: 26.06, w: 9, rot: 0 },
-    { t: 'banner', x: -15.4, z: 30, rot: Math.PI / 2, w: 1.6, h: 2.4 },
-    { t: 'crateStack', x: 14, z: 28, s: 1.4 },
-    { t: 'frieze', x: -29.94, z: 27, w: 8, rot: Math.PI / 2 },
-    { t: 'palm', x: -28, z: 32.6, s: 0.9 },
-    { t: 'rubble', x: -7, z: 36, s: 1.0 },
-    // канал / мост
-    { t: 'bridge', x: 0, z: -2, w: 8.5, d: 3.0 },
-    { t: 'reeds', x: 5.2, z: 14, s: 1.0 },
-    { t: 'reeds', x: -5.2, z: 22, s: 0.9 },
-    { t: 'reeds', x: 5.2, z: 26, s: 0.9 },
-    { t: 'reeds', x: -5.2, z: 4, s: 0.8 },
-    { t: 'lamp', x: -5.7, z: -12, rot: Math.PI / 2 },
-    { t: 'frieze', x: 5.94, z: 20, w: 8, rot: -Math.PI / 2 },
-    { t: 'palm', x: -5.4, z: 30.5, s: 0.9 },
-    { t: 'rubble', x: 4.9, z: 8, s: 0.9 },
-    { t: 'colossus', x: -4.9, z: -14.5, s: 0.85 },
-    { t: 'colossus', x: 4.9, z: -14.5, s: 0.85 },
-    // храм A
-    { t: 'stairs', x: 27, z: -33.2, w: 2.6, d: 1.2, h: 0.55 },
-    { t: 'obelisk', x: 34.4, z: -40, s: 1.1 },
-    { t: 'obelisk', x: 12, z: -40, s: 1.1 },
-    { t: 'column', x: 34, z: -32 },
-    { t: 'column', x: 12, z: -21 },
-    { t: 'frieze', x: 23, z: -41.94, w: 14, rot: 0 },
-    { t: 'frieze', x: 35.94, z: -30, w: 12, rot: -Math.PI / 2 },
-    { t: 'frieze', x: 10.06, z: -30, w: 10, rot: Math.PI / 2 },
-    { t: 'banner', x: 26, z: -18.6, rot: 0, w: 1.7, h: 2.5 },
-    { t: 'palm', x: 34.4, z: -20.5, s: 1.0 },
-    { t: 'reeds', x: 34, z: -27, s: 0.9 },
-    { t: 'crateStack', x: 24, z: -39, s: 1.4 },
-    { t: 'lamp', x: 27, z: -39.4, rot: 0 },
-    { t: 'colossus', x: 18, z: -27.5, s: 0.8 },
-    { t: 'rubble', x: 15.4, z: -36, s: 1.0 },
-    // храм B
-    { t: 'stairs', x: -26, z: -27.3, w: 2.6, d: 1.2, h: 0.55 },
-    { t: 'obelisk', x: -38.4, z: -34, s: 1.1 },
-    { t: 'obelisk', x: -12, z: -34, s: 1.1 },
-    { t: 'column', x: -38, z: -18 },
-    { t: 'column', x: -12, z: -29 },
-    { t: 'frieze', x: -25, z: -35.94, w: 14, rot: 0 },
-    { t: 'frieze', x: -39.94, z: -25, w: 10, rot: Math.PI / 2 },
-    { t: 'frieze', x: -10.06, z: -26, w: 10, rot: -Math.PI / 2 },
-    { t: 'banner', x: -29.9, z: -9, rot: Math.PI / 2, w: 1.7, h: 2.5 },
-    { t: 'palm', x: -38.6, z: -15.4, s: 1.0 },
-    { t: 'colossus', x: -33, z: -14, s: 0.85 },
-    { t: 'crateStack', x: -34, z: -33, s: 1.4 },
-    { t: 'lamp', x: -31, z: -35.4, rot: 0 },
-    { t: 'rubble', x: -14.6, z: -20, s: 1.0 },
-    { t: 'reeds', x: -37, z: -31, s: 0.9 },
-    // B нижняя часть / запад
-    { t: 'frieze', x: -33.94, z: 8, w: 10, rot: Math.PI / 2 },
-    { t: 'palm', x: -14.6, z: 10, s: 1.0 },
-    { t: 'palm', x: -24, z: 17.4, s: 0.9 },
-    { t: 'reeds', x: -15, z: 2, s: 0.9 },
-    { t: 'banner', x: -33.4, z: 14, rot: Math.PI / 2, w: 1.6, h: 2.4 },
-    { t: 'rubble', x: -29, z: 12, s: 1.0 },
-    // CT spawn / коннектор
-    { t: 'obelisk', x: -8, z: -44, s: 1.0 },
-    { t: 'obelisk', x: 10, z: -44, s: 1.0 },
-    { t: 'frieze', x: 1, z: -45.94, w: 12, rot: 0 },
-    { t: 'palm', x: -9.4, z: -36, s: 1.0 },
-    { t: 'lamp', x: 11, z: -42, rot: Math.PI / 2 },
-    { t: 'crateStack', x: 9.4, z: -33.5, s: 1.4 },
-    { t: 'reeds', x: -9, z: -40, s: 0.9 },
-    { t: 'banner', x: 11.4, z: -40, rot: -Math.PI / 2, w: 1.6, h: 2.4 },
+    // --- T spawn ---
+    { t: 'obelisk', x: -6.0, z: 42.0, s: 0.9 },
+    { t: 'obelisk', x: 6.0, z: 42.0, s: 0.9 },
+    { t: 'palm', x: -7.2, z: 42.8, s: 1.0 },
+    { t: 'palm', x: 7.2, z: 42.8, s: 0.9 },
+    { t: 'frieze', x: 0, z: 43.6, rot: Math.PI, w: 7 },
+    { t: 'banner', x: 7.6, z: 38, rot: -Math.PI / 2, w: 1.5, h: 2.3 },
+    { t: 'crateStack', x: 5.5, z: 36.8, s: 1.3 },
+    { t: 'crate', x: -6.2, z: 37.0, s: 1.4 },
+    { t: 'lamp', x: 0, z: 43.4, rot: Math.PI },
+    { t: 'rubble', x: -5.5, z: 34.0, s: 0.9 },
+    { t: 'sign', x: -5, z: 36, dir: 'left' },
+    { t: 'carpet', x: 1.5, z: 38.5, w: 2.4, d: 3.4, rot: 0 },
+    { t: 'doorFrame', x: 0, z: 32.4, w: 3.4, rot: 0 },
+    // --- длинная A (восток) ---
+    { t: 'crate', x: 18.8, z: 34.8, s: 1.3 },
+    { t: 'sign', x: 11, z: 33.2, dir: 'up' },
+    { t: 'lamp', x: 10.4, z: 35.4, rot: Math.PI },
+    { t: 'crate', x: 19.4, z: 26, s: 1.2 },
+    { t: 'banner', x: 16.3, z: 23, rot: Math.PI / 2, w: 1.4, h: 2.2 },
+    { t: 'pipe', x: 19.4, z: 22, len: 3.6, rot: Math.PI / 2 },
+    { t: 'rubble', x: 17, z: 30.5, s: 0.9 },
+    { t: 'crate', x: 22.5, z: 13, s: 1.4 },
+    { t: 'column', x: 21, z: 15.0 },
+    { t: 'crate', x: 17, z: 14.8, s: 1.3 },
+    { t: 'lamp', x: 16.4, z: 13.5, rot: Math.PI / 2 },
+    { t: 'frieze', x: 23.7, z: 14, rot: -Math.PI / 2, w: 4 },
+    { t: 'crate', x: 23.4, z: 8, s: 1.3 },
+    { t: 'crate', x: 20.8, z: 2, s: 1.2 },
+    { t: 'lamp', x: 20.4, z: 6, rot: Math.PI / 2 },
+    { t: 'banner', x: 23.7, z: 3, rot: -Math.PI / 2, w: 1.4, h: 2.2 },
+    { t: 'rubble', x: 22, z: 11, s: 0.9 },
+    { t: 'crate', x: 22.8, z: -2.8, s: 1.4 },
+    { t: 'wall', x: 19, z: -3.4, w: 3.0, d: 0.8, h: 1.6 },
+    { t: 'frieze', x: 16.3, z: -2, rot: Math.PI / 2, w: 4 },
+    { t: 'lamp', x: 23.4, z: -2, rot: -Math.PI / 2 },
+    { t: 'colossus', x: 17.2, z: -3.0, s: 0.7 },
+    { t: 'crate', x: 19.2, z: -8, s: 1.2 },
+    { t: 'column', x: 19.0, z: -14 },
+    { t: 'lamp', x: 16.4, z: -12, rot: Math.PI / 2 },
+    { t: 'banner', x: 19.7, z: -5, rot: -Math.PI / 2, w: 1.4, h: 2.0 },
+    { t: 'rubble', x: 17, z: -18, s: 0.9 },
+    { t: 'doorFrame', x: 18, z: -20.3, w: 3.6, rot: 0 },
+    // --- A site (храм) ---
+    { t: 'column', x: 13, z: -27 },
+    { t: 'column', x: 27, z: -27 },
+    { t: 'platform', x: 24, z: -28, w: 4.5, d: 3.4, h: 0.55 },
+    { t: 'stairs', x: 24, z: -25.6, w: 2.4, d: 1.2, h: 0.55 },
+    { t: 'wall', x: 17, z: -23, w: 4.0, d: 0.8, h: 1.7 },
+    { t: 'crate', x: 15, z: -30.5, s: 1.6 },
+    { t: 'crate', x: 16.4, z: -30.6, s: 1.4 },
+    { t: 'crate', x: 29.5, z: -22.5, s: 1.5 },
+    { t: 'crateStack', x: 9.5, z: -22.5, s: 1.4 },
+    { t: 'barrel', x: 30.5, z: -30.5 },
+    { t: 'obelisk', x: 29.5, z: -30.8, s: 0.9 },
+    { t: 'obelisk', x: 9.5, z: -30.8, s: 0.9 },
+    { t: 'frieze', x: 20, z: -31.6, rot: 0, w: 10 },
+    { t: 'frieze', x: 8.3, z: -26, rot: Math.PI / 2, w: 8 },
+    { t: 'frieze', x: 31.7, z: -26, rot: -Math.PI / 2, w: 8 },
+    { t: 'banner', x: 26, z: -20.3, rot: Math.PI, w: 1.6, h: 2.4 },
+    { t: 'palm', x: 30.8, z: -21.2, s: 0.9 },
+    { t: 'reeds', x: 12, z: -21.5, s: 0.9 },
+    { t: 'lamp', x: 19.6, z: -31.4, rot: 0},
+    { t: 'colossus', x: 10.5, z: -26, s: 0.85 },
+    { t: 'rubble', x: 28, z: -21, s: 1.0 },
+    { t: 'crateStack', x: 26, z: -30.5, s: 1.3 },
+    { t: 'carpet', x: 22, z: -23, w: 2.4, d: 3.0, rot: 0 },
+    { t: 'sign', x: 18, z: -28, dir: 'up' },
+    // --- CT spawn ---
+    { t: 'obelisk', x: -6.5, z: -46.8, s: 0.9 },
+    { t: 'obelisk', x: 2.5, z: -46.8, s: 0.9 },
+    { t: 'frieze', x: -2, z: -47.6, rot: 0, w: 10 },
+    { t: 'palm', x: -7, z: -37, s: 1.0 },
+    { t: 'crateStack', x: -6.8, z: -34, s: 1.3 },
+    { t: 'lamp', x: -8.1, z: -40.7, rot: Math.PI},
+    { t: 'banner', x: -7.6, z: -37.5, rot: Math.PI / 2, w: 1.4, h: 2.2 },
+    { t: 'reeds', x: 3, z: -33.5, s: 0.8 },
+    { t: 'carpet', x: 0, z: -38, w: 2.6, d: 3.4, rot: 0 },
+    { t: 'sign', x: 3, z: -36, dir: 'down' },
+    { t: 'doorFrame', x: -6, z: -32.3, w: 3.4, rot: 0 },
+    // --- CT -> A ---
+    { t: 'frieze', x: 11.7, z: -42, rot: -Math.PI / 2, w: 3.8 },
+    { t: 'crate', x: 10.8, z: -36.2, s: 1.2 },
+    { t: 'lamp', x: 8.3, z: -37, rot: Math.PI / 2 },
+    // --- CT -> B ---
+    { t: 'lamp', x: -12.4, z: -36, rot: -Math.PI / 2 },
+    { t: 'crate', x: -15.2, z: -34, s: 1.1 },
+    { t: 'banner', x: -15.7, z: -42, rot: Math.PI / 2, w: 1.4, h: 2.0 },
+    { t: 'frieze', x: -8.3, z: -40.7, rot: Math.PI, w: 3.8 },
+    { t: 'doorFrame', x: -14, z: -32.3, w: 3.6, rot: 0 },
+    // --- CT -> мид и мост ---
+    { t: 'crate', x: -6.8, z: -29.6, s: 1.2 },
+    { t: 'banner', x: -7.7, z: -30.5, rot: Math.PI / 2, w: 1.3, h: 2.0 },
+    { t: 'pipe', x: -7.4, z: -26.5, len: 3.4, rot: Math.PI / 2 },
+    { t: 'crate', x: -1.5, z: -25.2, s: 1.1 },
+    { t: 'lamp', x: -0.2, z: -20, rot: -Math.PI / 2},
+    { t: 'banner', x: 3.8, z: -16, rot: -Math.PI / 2, w: 1.3, h: 2.0 },
+    { t: 'bridge', x: -8, z: -14, w: 8.5, d: 3.0 },
+    { t: 'colossus', x: -15, z: -15.0, s: 0.75 },
+    { t: 'colossus', x: -1.0, z: -12.9, s: 0.75 },
+    { t: 'lamp', x: -15.4, z: -14, rot: Math.PI / 2 },
+    { t: 'reeds', x: -12, z: -13.2, s: 0.9 },
+    { t: 'frieze', x: -8, z: -15.4, rot: 0, w: 6 },
+    // --- шорт (мост -> A) ---
+    { t: 'lamp', x: 3.6, z: -14, rot: -Math.PI / 2 },
+    { t: 'crate', x: 2.8, z: -9.2, s: 1.2 },
+    { t: 'crate', x: 10.8, z: -14.0, s: 1.2 },
+    { t: 'lamp', x: 8.4, z: -18, rot: Math.PI / 2 },
+    { t: 'doorFrame', x: 10, z: -20.3, w: 3.6, rot: 0 },
+    // --- канал ---
+    { t: 'reeds', x: -14.5, z: 17.0, s: 1.0 },
+    { t: 'reeds', x: -1.5, z: 17.2, s: 0.9 },
+    { t: 'reeds', x: -14.5, z: 16, s: 0.9 },
+    { t: 'lamp', x: -15.4, z: 6, rot: Math.PI / 2 },
+    { t: 'frieze', x: -0.25, z: 10, rot: -Math.PI / 2, w: 8 },
+    { t: 'reeds', x: -1.4, z: 5.2, s: 0.9 },
+    { t: 'reeds', x: -14.5, z: 5.0, s: 0.8 },
+    { t: 'colossus', x: -14.8, z: -2, s: 0.75 },
+    { t: 'rubble', x: -13.5, z: 1, s: 0.9 },
+    { t: 'reeds', x: -14.6, z: -5.2, s: 0.9 },
+    { t: 'frieze', x: -1.2, z: -6, rot: -Math.PI / 2, w: 3.6 },
+    { t: 'reeds', x: -1.4, z: -11, s: 0.9 },
+    { t: 'lamp', x: 0.4, z: -15.3, rot: 0},
+    // --- западная ветка (туннели к B) ---
+    { t: 'reeds', x: -13.0, z: 17.4, s: 0.7 },
+    { t: 'crate', x: -30.5, z: 17.0, s: 1.3 },
+    { t: 'lamp', x: -16.4, z: 19.3, rot: Math.PI},
+    { t: 'crate', x: -30.8, z: 6, s: 1.2 },
+    { t: 'crate', x: -28.8, z: 12, s: 1.1 },
+    { t: 'lamp', x: -31.4, z: 10, rot: Math.PI / 2 },
+    { t: 'banner', x: -31.9, z: 14, rot: Math.PI / 2, w: 1.6, h: 2.4 },
+    { t: 'rubble', x: -29.9, z: 4, s: 1.0 },
+    { t: 'crate', x: -42.8, z: 5.0, s: 1.2 },
+    { t: 'frieze', x: -37, z: 4.2, rot: 0, w: 8 },
+    { t: 'crate', x: -43.2, z: -4, s: 1.2 },
+    { t: 'lamp', x: -40.4, z: 0, rot: -Math.PI / 2 },
+    { t: 'banner', x: -43.7, z: 1, rot: Math.PI / 2, w: 1.5, h: 2.3 },
+    { t: 'rubble', x: -41.2, z: -10, s: 0.9 },
+    { t: 'crate', x: -42.8, z: -14.0, s: 1.2 },
+    { t: 'frieze', x: -36.1, z: -15.7, rot: 0, w: 8 },
+    { t: 'crate', x: -30.5, z: -13.2, s: 1.2 },
+    { t: 'lamp', x: -43.9, z: -14, rot: Math.PI / 2},
+    { t: 'reeds', x: -41, z: -5, s: 0.8 },
+    { t: 'crate', x: -34.8, z: -17.2, s: 1.1 },
+    { t: 'lamp', x: -28.4, z: -18, rot: -Math.PI / 2 },
+    { t: 'frieze', x: -39.5, z: -15.8, rot: 0, w: 6 },
+    { t: 'doorFrame', x: -32, z: -20.3, w: 3.6, rot: 0 },
+    // --- B site (храм) ---
+    { t: 'column', x: -20, z: -27 },
+    { t: 'column', x: -32, z: -27 },
+    { t: 'platform', x: -28, z: -29, w: 4.5, d: 3.2, h: 0.55 },
+    { t: 'stairs', x: -28, z: -26.6, w: 2.4, d: 1.2, h: 0.55 },
+    { t: 'wall', x: -23, z: -23, w: 4.0, d: 0.8, h: 1.7 },
+    { t: 'wall', x: -35, z: -24, w: 0.8, d: 3.5, h: 1.7 },
+    { t: 'crate', x: -18.5, z: -29.5, s: 1.6 },
+    { t: 'crate', x: -17.2, z: -29.6, s: 1.4 },
+    { t: 'crate', x: -37, z: -21.5, s: 1.5 },
+    { t: 'crateStack', x: -14, z: -29.5, s: 1.3 },
+    { t: 'barrel', x: -38.5, z: -30.5 },
+    { t: 'obelisk', x: -38.6, z: -30.8, s: 0.9 },
+    { t: 'obelisk', x: -13.4, z: -21.2, s: 0.9 },
+    { t: 'frieze', x: -26, z: -31.6, rot: 0, w: 14 },
+    { t: 'frieze', x: -39.7, z: -26, rot: Math.PI / 2, w: 10 },
+    { t: 'frieze', x: -12.3, z: -26, rot: -Math.PI / 2, w: 10 },
+    { t: 'banner', x: -26, z: -20.3, rot: Math.PI, w: 1.7, h: 2.5 },
+    { t: 'colossus', x: -34, z: -21.5, s: 0.85 },
+    { t: 'palm', x: -13.5, z: -30.8, s: 0.9 },
+    { t: 'lamp', x: -26, z: -31.4, rot: 0},
+    { t: 'rubble', x: -30, z: -21, s: 1.0 },
+    { t: 'carpet', x: -24, z: -28, w: 2.4, d: 3.0, rot: 0 },
+    { t: 'sign', x: -28, z: -24, dir: 'left' },
+    { t: 'crateStack', x: -38, z: -26, s: 1.3 },
   ],
   signs: [
-    { text: 'A', x: 24, z: -30 },
-    { text: 'B', x: -26, z: -24 },
+    { text: 'A', x: 20, z: -26 },
+    { text: 'B', x: -26, z: -26 },
   ],
-  water: [{ x: 0, z: 8, w: 12, d: 40 }],
+  // канал: вода идёт ломаной линией от туннелей B до моста и дальше к шорту
+  water: [
+    { x: -8, z: 18, w: 15, d: 3.4 },
+    { x: -2, z: 10, w: 3.4, d: 11.6 },
+    { x: -8, z: 6, w: 15, d: 3.4 },
+    { x: -14, z: -2, w: 3.4, d: 11.6 },
+    { x: -8, z: -6, w: 15, d: 3.4 },
+    { x: -2, z: -12, w: 3.4, d: 7.6 },
+    { x: -8, z: -14, w: 15, d: 3.4 },
+  ],
 };
 
 export const MAPS = { dust2, anubis };
@@ -389,6 +595,83 @@ export class MapGrid {
       }
     }
     this._nav = new Map();
+    this._fineNav = new Map();
+    this._solids = [];
+    this._fineOcc = null;
+  }
+
+  /** Запоминаем высокие пропсы (ящики, стены, колонны): по ним строится навигация. */
+  setColliders(colliders) {
+    this._solids = (colliders || []).filter((c) => c && c.h != null && c.h > 0.6);
+    this._fineOcc = null;
+    this._fineNav.clear();
+  }
+
+  /** Сетка занятости 1 м с учётом радиуса пауна (0.42 + запас). */
+  _fineOccupancy() {
+    if (this._fineOcc) return this._fineOcc;
+    const FN = 96;
+    const occ = new Uint8Array(FN * FN);
+    const pad = 0.5;
+    for (let j = 0; j < FN; j++) {
+      for (let i = 0; i < FN; i++) {
+        const x = -MAP_HALF + (i + 0.5), z = -MAP_HALF + (j + 0.5);
+        if (!this.openAt(x, z)) { occ[j * FN + i] = 1; continue; }
+        for (const c of this._solids) {
+          if (Math.abs(x - c.x) < c.hw + pad && Math.abs(z - c.z) < c.hd + pad) { occ[j * FN + i] = 1; break; }
+        }
+      }
+    }
+    this._fineOcc = occ;
+    return occ;
+  }
+
+  _fineField(gx, gz, key) {
+    const k = key || `${Math.round(gx)}:${Math.round(gz)}`;
+    const cached = this._fineNav.get(k);
+    if (cached) return cached;
+    const occ = this._fineOccupancy();
+    const FN = 96;
+    const dist = new Int16Array(FN * FN).fill(-1);
+    const q = [];
+    const gi = Math.max(0, Math.min(95, Math.floor(gx + MAP_HALF)));
+    const gj = Math.max(0, Math.min(95, Math.floor(gz + MAP_HALF)));
+    // цель может стоять в «занятой» зоне (вплотную к ящику) — берём ближайшие свободные клетки вокруг
+    for (let ring = 0; ring <= 14 && !q.length; ring++) {
+      for (let dj = -ring; dj <= ring; dj++) {
+        for (let di = -ring; di <= ring; di++) {
+          if (Math.max(Math.abs(di), Math.abs(dj)) !== ring) continue;
+          const i = gi + di, j = gj + dj;
+          if (i < 0 || j < 0 || i >= FN || j >= FN || occ[j * FN + i]) continue;
+          dist[j * FN + i] = 0;
+          q.push(j * FN + i);
+        }
+      }
+    }
+    if (!q.length) {
+      // совсем зажато — разрешаем цель как есть
+      dist[gj * FN + gi] = 0; q.push(gj * FN + gi);
+    }
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    for (let head = 0; head < q.length; head++) {
+      const idx = q[head];
+      const d = dist[idx] + 1;
+      const i = idx % FN, j = (idx / FN) | 0;
+      for (const [di, dj] of dirs) {
+        const ni = i + di, nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= FN || nj >= FN) continue;
+        const nidx = nj * FN + ni;
+        if (occ[nidx] || dist[nidx] !== -1) continue;
+        // по диагонали нельзя срезать угол занятой клетки
+        if (di && dj && (occ[j * FN + ni] || occ[nj * FN + i])) continue;
+        dist[nidx] = d;
+        q.push(nidx);
+      }
+    }
+    const field = { dist, gx, gz, FN };
+    if (this._fineNav.size > 48) this._fineNav.delete(this._fineNav.keys().next().value);
+    this._fineNav.set(k, field);
+    return field;
   }
 
   toCell(v) { return Math.floor((v + MAP_HALF) / CELL); }
@@ -487,30 +770,56 @@ export class MapGrid {
     return field;
   }
 
-  /** Направление к цели по полю (единичный вектор) + «свободен ли прямой шаг». */
+  /** Направление к цели по полю 1 м (единичный вектор); учитывает ящики и колонны. */
   navDir(x, z, gx, gz, key) {
-    const f = this.navField(gx, gz, key);
-    const i = this.toCell(x), j = this.toCell(z);
-    const cur = (i >= 0 && j >= 0 && i < N && j < N) ? f.dist[j * N + i] : -1;
+    const f = this._fineField(gx, gz, key);
+    const occ = this._fineOccupancy();
+    const FN = f.FN;
+    const ci = Math.max(0, Math.min(FN - 1, Math.floor(x + MAP_HALF)));
+    const cj = Math.max(0, Math.min(FN - 1, Math.floor(z + MAP_HALF)));
+    const curIdx = cj * FN + ci;
+    const cur = occ[curIdx] ? -1 : f.dist[curIdx];
     if (cur === 0) return null;
-    let best = null, bestScore = Infinity;
-    const span = cur < 0 ? 3 : 1;
-    for (let dj = -span; dj <= span; dj++) {
-      for (let di = -span; di <= span; di++) {
-        if (di === 0 && dj === 0) continue;
-        const ni = i + di, nj = j + dj;
-        if (!this.isOpen(ni, nj)) continue;
-        const d = f.dist[nj * N + ni];
-        if (d < 0) continue;
-        const score = d + 2.4 * Math.hypot(di, dj);
-        if (score < bestScore) { bestScore = score; best = [ni, nj]; }
+    const cand = [];
+    if (cur > 0) {
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue;
+          const ni = ci + di, nj = cj + dj;
+          if (ni < 0 || nj < 0 || ni >= FN || nj >= FN) continue;
+          const nidx = nj * FN + ni;
+          if (occ[nidx]) continue;
+          if (di && dj && (occ[cj * FN + ni] || occ[nj * FN + ci])) continue;
+          const d = f.dist[nidx];
+          if (d < 0) continue;
+          cand.push({ ni, nj, score: d + 0.6 * Math.hypot(di, dj) });
+        }
       }
     }
-    if (!best) return null;
-    const tx = this.cellCenter(best[0]);
-    const tz = this.cellCenter(best[1]);
-    const dx = tx - x, dz = tz - z;
-    const len = Math.hypot(dx, dz) || 1;
+    if (!cand.length) {
+      // стоим в «занятой» зоне или тупичке — ищем ближайшую свободную клетку с известным расстоянием
+      let best = null, bd = Infinity;
+      const R = cur < 0 ? 4 : 2;
+      for (let dj = -R; dj <= R; dj++) {
+        for (let di = -R; di <= R; di++) {
+          const ni = ci + di, nj = cj + dj;
+          if (ni < 0 || nj < 0 || ni >= FN || nj >= FN) continue;
+          const nidx = nj * FN + ni;
+          if (occ[nidx]) continue;
+          const d = f.dist[nidx];
+          if (d < 0) continue;
+          const dd = Math.hypot(di, dj) + d * 0.15;
+          if (dd < bd) { bd = dd; best = [ni, nj]; }
+        }
+      }
+      if (!best) return null;
+      const tx = -MAP_HALF + best[0] + 0.5, tz = -MAP_HALF + best[1] + 0.5;
+      const dx = tx - x, dz = tz - z, len = Math.hypot(dx, dz) || 1;
+      return { x: dx / len, z: dz / len };
+    }
+    cand.sort((a, b) => a.score - b.score);
+    const tx = -MAP_HALF + cand[0].ni + 0.5, tz = -MAP_HALF + cand[0].nj + 0.5;
+    const dx = tx - x, dz = tz - z, len = Math.hypot(dx, dz) || 1;
     return { x: dx / len, z: dz / len };
   }
 
@@ -527,13 +836,18 @@ export class MapGrid {
   }
 
   randomOpenNear(x, z, radius) {
-    for (let k = 0; k < 40; k++) {
+    let first = null;
+    for (let k = 0; k < 60; k++) {
       const a = Math.random() * Math.PI * 2;
       const d = Math.random() * radius;
       const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
-      if (this.openAt(px, pz)) return { x: px, z: pz };
+      if (!this.openAt(px, pz)) continue;
+      if (!first) first = { x: px, z: pz };
+      // не влезать в ящики/колонны
+      if (this._solids.some((c) => Math.abs(px - c.x) < c.hw + 0.5 && Math.abs(pz - c.z) < c.hd + 0.5)) continue;
+      return { x: px, z: pz };
     }
-    return { x, z };
+    return first || { x, z };
   }
 }
 
@@ -1418,6 +1732,8 @@ export function buildMap(scene, renderer, def) {
     t: new THREE.Vector3(def.spawns.t.x, 0, def.spawns.t.z),
     ct: new THREE.Vector3(def.spawns.ct.x, 0, def.spawns.ct.z),
   };
+
+  grid.setColliders(colliders);
 
   return { grid, root, colliders, spawn, def, sun, sky, dust, props, ownMaterials,
     envTarget: envRT, envTexture: envRT.texture,
