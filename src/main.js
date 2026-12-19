@@ -2,6 +2,7 @@
 import { Game, ROUND, DIFFICULTY } from './game.js';
 import { WEAPONS, SHOP, GEAR } from './weapons.js';
 import { TEAMS } from './character.js';
+import { Net } from './net.js';
 
 const $ = (id) => document.getElementById(id);
 const viewport = $('viewport');
@@ -106,16 +107,19 @@ function startGame(opts = {}) {
   game.settings.fov = +$('opt-fov').value;
   game.settings.volume = +$('opt-vol').value;
   if (game.audio.master) game.audio.master.gain.value = game.settings.volume;
-  game.startMatch({
-    team: ui.team,
-    botCount: ui.size - 1,
-    difficulty: ui.difficulty,
-    mapId: ui.mapId,
-    mode: 'defusal',
-  });
-  if (opts.online) game.online = opts.online;
+  if (!opts.netStart) {
+    game.startMatch({
+      team: ui.team,
+      botCount: ui.size - 1,
+      difficulty: ui.difficulty,
+      mapId: ui.mapId,
+      mode: 'defusal',
+    });
+  }
   ui.loaded = true;
   feedClear();
+  game.audio.start();
+  game.audio.resume();
   game.requestLock();
 }
 
@@ -266,6 +270,14 @@ function handleState(s) {
   $('ammo-num').style.color = (s.ammo !== Infinity && s.ammo <= 5) ? 'var(--red)' : '';
   $('fps').textContent = s.fps + ' FPS';
   $('buy-money').textContent = s.money;
+  {
+    const nh = $('net-hud');
+    const txt = game.net && game.net.active ? game.net.hudText() : '';
+    if (nh) {
+      nh.textContent = txt;
+      nh.classList.toggle('on', !!txt);
+    }
+  }
 
   const t = Math.max(0, s.phaseT);
   const mm = Math.floor(t / 60), ss = Math.floor(t % 60);
@@ -300,8 +312,9 @@ function handleState(s) {
   const slotsEl = $('slots');
   if (p) {
     const list = [];
-    if (p.primary) list.push(['1', WEAPONS[p.primary].short, p.weaponKey === p.primary]);
-    if (p.secondary) list.push(['2', WEAPONS[p.secondary].short, p.weaponKey === p.secondary]);
+    const pk = p.primary || (s.myPrimary || null);
+    if (pk && WEAPONS[pk]) list.push(['1', WEAPONS[pk].short, p.weaponKey === pk]);
+    if (p.secondary && WEAPONS[p.secondary]) list.push(['2', WEAPONS[p.secondary].short, p.weaponKey === p.secondary]);
     list.push(['3', 'НОЖ', p.weaponKey === 'knife']);
     const gk = Object.keys(p.grenades).filter((k) => p.grenades[k] > 0);
     gk.forEach((k, i) => list.push([String(4 + i), WEAPONS[k].short, false]));
@@ -756,6 +769,14 @@ function canBuyTeam(key, team) {
 function doBuy(key, idx) {
   const p = game.player;
   if (!p || game.match.phase !== 'buy') return;
+  if (game.netClient) {
+    // онлайн-клиент: покупку исполняет хост, сюда придут деньги/ствол в снапшоте
+    if (net && net.role === 'client') {
+      net.sendBuy(key + ':' + (idx || 0));
+      game.audio.pickup();
+    }
+    return;
+  }
   const price = priceOf(key);
   if (p.money < price) { game.audio.switchWeapon(); return; }
   if (!canBuyTeam(key, p.team)) { game.audio.switchWeapon(); return; }
@@ -810,14 +831,40 @@ $('btn-restart').addEventListener('click', () => {
   game.startMatch({ team: ui.team, botCount: ui.size - 1, difficulty: ui.difficulty, mapId: ui.mapId });
   game.requestLock();
 });
-$('btn-menu').addEventListener('click', () => toMenu());
-$('btn-end-menu').addEventListener('click', () => toMenu());
+$('btn-menu').addEventListener('click', () => {
+  if (net && net.active) { leaveRoom(true); }
+  toMenu();
+});
+$('btn-end-menu').addEventListener('click', () => {
+  if (net && net.active) {
+    leaveRoom(true);
+    showScreen('title');
+  } else toMenu();
+});
 $('btn-again').addEventListener('click', () => {
+  if (net && net.active) {
+    if (net.role === 'host' && net.room) {
+      // хост перезапускает матч для всех
+      showScreen(null);
+      $('hud').classList.add('show');
+      net.hostRematch();
+      game.requestLock();
+    } else {
+      // клиент: ждём, пока хост начнёт новый матч
+      showCenter('ЖДЁМ ХОСТА', 'новый матч начнётся автоматически', false, 1.2);
+      hideEndScreen();
+    }
+    return;
+  }
   showScreen(null);
   $('hud').classList.add('show');
   game.startMatch({ team: ui.team, botCount: ui.size - 1, difficulty: ui.difficulty, mapId: ui.mapId });
   game.requestLock();
 });
+
+function hideEndScreen() {
+  $('end').classList.remove('show');
+}
 $('p-sens').addEventListener('input', (e) => { game.settings.sens = +e.target.value; });
 $('p-vol').addEventListener('input', (e) => {
   game.settings.volume = +e.target.value;
@@ -833,44 +880,338 @@ function toMenu() {
   closeBuy();
 }
 
-// ------------------------------------------------------------------ онлайн (заглушка)
+// ------------------------------------------------------------------ онлайн
+let net = null;           // экземпляр Net (src/net.js)
+let roomIsHost = false;
+let lobbyInited = false;
+const lobbyCfg = { mapId: 'dust2', size: 5, public: true, team: 'auto' };
+
 function initLobby() {
   track('lobby_open');
-  const badge = $('net-badge');
-  // Проверяем доступность общей комнаты через BroadcastChannel — работает между вкладками
-  const ch = new BroadcastChannel('cs-dicks-lobby');
-  const code = (Math.random().toString(36).slice(2, 7)).toUpperCase();
-  let peers = new Set();
-  ch.onmessage = (ev) => {
-    if (ev.data.type === 'hello') {
-      peers.add(ev.data.id);
-      ch.postMessage({ type: 'present', id: code });
-      renderLobbyPlayers();
-    }
-  };
-  $('btn-host').addEventListener('click', () => {
-    $('host-code').textContent = 'КОД: ' + code + ' · ' + location.origin + '/?join=' + code;
-    $('lobby-status').textContent = 'Лобби создано. Отправь код другу — он откроет ту же страницу и введёт его.';
-    ch.postMessage({ type: 'hello', id: code });
-  });
-  $('btn-join').addEventListener('click', () => {
-    const v = $('join-code').value.trim().toUpperCase();
-    if (!v) return;
-    $('lobby-status').textContent = 'Подключение к ' + v + '…';
-    ch.postMessage({ type: 'hello', id: v });
-    setTimeout(() => {
-      $('lobby-status').textContent = 'Это демо-лобби в одной сети вкладок. Полный онлайн требует сервер — см. README.';
-    }, 900);
-  });
-  function renderLobbyPlayers() {
-    $('lobby-players').innerHTML = [...peers].map((p) => `<div>▸ игрок ${p}</div>`).join('');
+  if (!net) {
+    net = new Net(game);
+    net.ev = {
+      onStatus: (text, kind) => setLobbyStatus(text, kind),
+      onLobby: (st) => renderRoom(st),
+      onRooms: (rooms) => renderPublicRooms(rooms),
+      onDeny: (why) => {
+        const map = {
+          full: 'Комната заполнена — все места заняты.',
+          started: 'Матч в этой комнате уже начался. Дождись следующего.',
+          closed: 'Хост закрыл комнату.',
+        };
+        setLobbyStatus(map[why] || 'Не удалось войти.', 'err');
+        showLobbyPane('home');
+      },
+      onStart: () => {
+        // матч уже собран (хост — startMatch, клиент — startClientMatch);
+        // остаётся включить игровой экран
+        const st = (net && net.room) || net.roomInfo;
+        if (st && (st.size === 3 || st.size === 5)) ui.size = st.size;
+        if (net && net.role === 'host' && net.room) ui.mapId = net.room.mapId;
+        showLobbyPane('room');
+        setLobbyStatus('');
+        startGame({ netStart: true });
+      },
+      onLost: () => {
+        showCenter('СВЯЗЬ С ХОСТОМ ПОТЕРЯНА', 'ждём восстановления…', false, 2.4);
+      },
+      onClosed: () => {
+        showCenter('ХОСТ ЗАКРЫЛ КОМНАТУ', '', false, 2.4);
+        ui.loaded = false;
+        game.mode = 'idle';
+        game.netClient = false;
+        $('hud').classList.remove('show');
+        $('end').classList.remove('show');
+        showScreen('title');
+        showLobbyPane('home');
+      },
+    };
+    window.__net = net;
   }
+  net.start();
+  const m = net._ensureMqtt();
+  if (!m.connected) setLobbyStatus('Подключение к сети лобби…', '');
+  else if (!net.active) setLobbyStatus('');
+  net.openLobby();
+
+  if (!lobbyInited) {
+    lobbyInited = true;
+    const nick = $('lobby-nick');
+    try { nick.value = localStorage.getItem('csd-nick') || ''; } catch {}
+    nick.addEventListener('input', () => { try { localStorage.setItem('csd-nick', nick.value.trim()); } catch {} });
+
+    const bindGroup = (id, attr, cfgKey) => {
+      $(id).addEventListener('click', (e) => {
+        const b = e.target.closest('.lo-btn');
+        if (!b) return;
+        for (const x of $(id).querySelectorAll('.lo-btn')) x.classList.toggle('sel', x === b);
+        const v = b.dataset[attr];
+        if (cfgKey) lobbyCfg[cfgKey] = attr === 'size' ? +v : v;
+        else if (net && net.role === 'host') {
+          if (attr === 'map') net.hostSetMap(v);
+          else if (attr === 'size') { net.hostSetSize(+v); syncRoomSettings(); }
+        } else if (net && net.role === 'client') {
+          if (attr === 'team' && b.closest('#room-team')) net.setTeam(v);
+        }
+      });
+    };
+    bindGroup('lobby-map', 'map', 'mapId');
+    bindGroup('lobby-size', 'size', 'size');
+    bindGroup('lobby-team', 'team', 'team');
+    // в комнате: клиент меняет свою команду
+    $('room-team').addEventListener('click', (e) => {
+      const b = e.target.closest('.lo-btn'); if (!b) return;
+      for (const x of $('room-team').querySelectorAll('.lo-btn')) x.classList.toggle('sel', x === b);
+      lobbyCfg.team = b.dataset.team;
+      if (net && net.role === 'client') net.setTeam(b.dataset.team);
+    });
+    $('lobby-team').addEventListener('click', (e) => {
+      const b = e.target.closest('.lo-btn'); if (!b) return;
+      for (const x of $('room-team').querySelectorAll('.lo-btn')) x.classList.toggle('sel', x.dataset.team === b.dataset.team);
+    });
+    // в комнате: хост меняет карту/формат, клиент — команду
+    $('room-map').addEventListener('click', (e) => {
+      const b = e.target.closest('.lo-btn'); if (!b) return;
+      for (const x of $('room-map').querySelectorAll('.lo-btn')) x.classList.toggle('sel', x === b);
+      if (net && net.role === 'host') net.hostSetMap(b.dataset.map);
+    });
+    $('room-size').addEventListener('click', (e) => {
+      const b = e.target.closest('.lo-btn'); if (!b) return;
+      if (net && net.role === 'host') { net.hostSetSize(+b.dataset.size); syncRoomSettings(); }
+    });
+    $('lobby-public').addEventListener('change', (e) => { lobbyCfg.public = e.target.checked; });
+
+    $('btn-host').addEventListener('click', () => {
+      const name = ($('lobby-nick').value || '').trim() || 'ХОСТ';
+      const code = net.hostCreate({ name, mapId: lobbyCfg.mapId, size: lobbyCfg.size, difficulty: 'normal', isPublic: lobbyCfg.public });
+      roomIsHost = true;
+      setLobbyStatus('Комната создана. Отправь код или ссылку друзьям — они увидят комнату и в списке публичных.', 'ok');
+      showRoom(code);
+    });
+    $('btn-join').addEventListener('click', () => joinFromInput());
+    $('join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinFromInput(); });
+    $('room-copy').addEventListener('click', () => copyRoomLink());
+    $('btn-room-start').addEventListener('click', () => {
+      if (!net || net.role !== 'host') return;
+      if (!net.hostStartMatch()) return;
+    });
+    $('btn-room-leave').addEventListener('click', () => leaveRoom(true));
+    $('lobby-players').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-act="team"]');
+      if (!b) return;
+      const team = b.dataset.team;
+      if (net && net.role === 'client') net.setTeam(team);
+    });
+    $('lobby-rooms').addEventListener('click', (e) => {
+      const b = e.target.closest('.pr-join');
+      if (!b) return;
+      const code = b.dataset.code;
+      if (code) joinRoom(code);
+    });
+  }
+  // ссылка-приглашение ?join=CODE
   const url = new URL(location.href);
-  if (url.searchParams.get('join')) {
-    $('join-code').value = url.searchParams.get('join');
+  const j = url.searchParams.get('join') || url.searchParams.get('code');
+  if (j) {
+    $('join-code').value = j.toUpperCase();
+    setLobbyStatus('Приглашение в комнату ' + j.toUpperCase() + ' — нажми «ВОЙТИ».', '');
+  } else if (net.role === 'host' && net.code) {
+    showRoom(net.code);
+  } else if (net.role === 'client' && net.code) {
+    showRoom(net.code);
+  } else {
+    showLobbyPane('home');
   }
 }
-$('lobby-close').addEventListener('click', () => showScreen('title'));
+
+function setLobbyStatus(text, kind = '') {
+  for (const id of ['lobby-status', 'lobby-status2']) {
+    const el = $(id);
+    if (!el) continue;
+    el.textContent = text || '';
+    el.className = 'lobby-status ' + (kind || '');
+  }
+}
+
+function showLobbyPane(which) {
+  const home = $('lobby-home'), room = $('lobby-room');
+  if (!home || !room) return;
+  home.classList.toggle('hidden', which !== 'home');
+  room.classList.toggle('hidden', which !== 'room');
+}
+
+function parseJoinInput(v) {
+  v = String(v || '').trim();
+  if (!v) return '';
+  // принимаем и ссылку целиком (…?join=CODE), и голый код
+  const m = /[?&](?:join|code)=([A-Za-z0-9]+)/.exec(v);
+  if (m) return m[1].toUpperCase();
+  const m2 = /\/join\/([A-Za-z0-9]+)/.exec(v);
+  if (m2) return m2[1].toUpperCase();
+  return v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+}
+
+function joinFromInput() {
+  const code = parseJoinInput($('join-code').value);
+  if (!code) { setLobbyStatus('Введи код комнаты.', 'err'); return; }
+  joinRoom(code);
+}
+
+function joinRoom(code) {
+  const name = ($('lobby-nick').value || '').trim() || 'БОЕЦ';
+  roomIsHost = false;
+  net.join(code, name, lobbyCfg.team);
+  setLobbyStatus('Подключение к ' + code + '…', '');
+  showRoom(code);
+}
+
+function roomLink(code) {
+  const u = new URL(location.href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set('join', code);
+  return u.toString();
+}
+
+function showRoom(code) {
+  showLobbyPane('room');
+  const isHost = !!(net && net.role === 'host');
+  $('btn-room-start').classList.toggle('hidden', !isHost);
+  $('btn-room-start').disabled = !isHost;
+  $('room-code').classList.toggle('waiting', !isHost);
+  $('room-map').querySelectorAll('.lo-btn').forEach((b) => { b.disabled = !isHost; });
+  $('room-size').querySelectorAll('.lo-btn').forEach((b) => { b.disabled = !isHost; });
+  if (net && net.room) renderRoom(net._stateMsg());
+  else if (net && net.roomInfo) renderRoom(net.roomInfo);
+  else paintRoomEmpty(code);
+}
+
+function paintRoomEmpty(code) {
+  $('room-code').textContent = code || '—';
+  $('room-link').textContent = roomLink(code || '');
+  $('room-count').textContent = '…';
+  $('room-wait').textContent = 'Подключение к комнате…';
+  const nick = ($('lobby-nick').value || '').trim() || 'БОЕЦ';
+  $('lobby-players').innerHTML = `<div class="room-row"><span class="rr-name">${escapeHtml(nick)}</span><span class="rr-tag auto">ПОДКЛЮЧЕНИЕ…</span></div>`;
+}
+
+function syncRoomSettings() {
+  const st = net && net.role === 'host' && net.room ? net._stateMsg() : (net && net.roomInfo);
+  if (!st) return;
+  const isHost = !!(net && net.role === 'host');
+  $('room-map').querySelectorAll('.lo-btn').forEach((b) => { b.classList.toggle('sel', b.dataset.map === st.map); b.disabled = !isHost; });
+  $('room-size').querySelectorAll('.lo-btn').forEach((b) => { b.classList.toggle('sel', +b.dataset.size === st.size); b.disabled = !isHost; });
+}
+
+function renderRoom(st) {
+  if (!st || !$('lobby-room')) return;
+  if (!net || !net.active) { showLobbyPane('home'); return; }
+  showLobbyPane('room');
+  const isHost = !!(net && net.role === 'host');
+  const code = st.code || net.code || '';
+  $('room-code').textContent = code;
+  $('room-link').textContent = roomLink(code);
+  $('btn-room-start').classList.toggle('hidden', !isHost);
+  $('btn-room-start').disabled = !isHost;
+  $('room-map').querySelectorAll('.lo-btn').forEach((b) => { b.classList.toggle('sel', b.dataset.map === st.map); b.disabled = !isHost; });
+  $('room-size').querySelectorAll('.lo-btn').forEach((b) => { b.classList.toggle('sel', +b.dataset.size === st.size); b.disabled = !isHost; });
+  const players = st.players || [];
+  $('room-count').textContent = players.length + '/' + (st.size * 2);
+  const mapName = st.map === 'anubis' ? 'ANUBIS' : 'DUST II';
+  if (!isHost) {
+    $('room-wait').textContent = (st.status === 'playing')
+      ? 'Матч уже идёт — подключаемся…'
+      : `Ждём старта. ${st.hostName || 'Хост'} · ${mapName} · ${st.size}×${st.size}`;
+  } else {
+    $('room-wait').textContent = 'Ты хост. Нажми «НАЧАТЬ МАТЧ», когда все зашли. Свободные места займут боты.';
+  }
+  const meId = net.id;
+  const meP = players.find((p) => p.id === meId);
+  const myTeam = meP ? (meP.team === 'ct' ? 'ct' : meP.team === 't' ? 't' : 'auto') : lobbyCfg.team;
+  $('room-myteam').classList.remove('hidden');
+  $('room-team').querySelectorAll('.lo-btn').forEach((b) => {
+    b.classList.toggle('sel', b.dataset.team === myTeam);
+    b.disabled = !(net && net.role === 'client');
+  });
+  if (isHost) $('room-myteam').classList.add('hidden');
+  $('lobby-players').innerHTML = players.map((p) => {
+    const team = p.team === 't' ? 't' : p.team === 'ct' ? 'ct' : 'auto';
+    const teamLbl = team === 't' ? 'T' : team === 'ct' ? 'CT' : 'АВТО';
+    const canChange = p.id === meId;
+    const btns = canChange
+      ? `<span class="rr-team">
+           <button data-act="team" data-team="t" class="${team === 't' ? 'sel' : ''}">T</button>
+           <button data-act="team" data-team="ct" class="${team === 'ct' ? 'sel' : ''}">CT</button>
+           <button data-act="team" data-team="auto" class="${team === 'auto' ? 'sel' : ''}">A</button>
+         </span>`
+      : '';
+    return `<div class="room-row">
+      <span class="rr-name">${escapeHtml(p.name || 'Боец')}${p.host ? ' <span class="rr-tag host">ХОСТ</span>' : ''}${p.id === meId ? ' · ты' : ''}</span>
+      ${btns}
+      <span class="rr-tag ${team}">${teamLbl}</span>
+    </div>`;
+  }).join('');
+}
+
+function renderPublicRooms(rooms) {
+  const el = $('lobby-rooms');
+  if (!el) return;
+  const list = (rooms || []).filter((r) => r.code !== (net && net.code)).sort((a, b) => (a.status === 'lobby' ? 0 : 1) - (b.status === 'lobby' ? 0 : 1) || a.humans - b.humans);
+  $('lobby-rooms-n').textContent = list.length;
+  if (!list.length) {
+    el.innerHTML = '<div class="lobby-empty">Пока никого. Создай свою комнату — она появится здесь у всех.</div>';
+    return;
+  }
+  el.innerHTML = list.map((r) => {
+    const mapName = r.map === 'anubis' ? 'ANUBIS' : 'DUST II';
+    const full = r.humans >= r.max;
+    const playing = r.status === 'playing';
+    return `<div class="pub-row">
+      <span class="pr-code">${escapeHtml(r.code)}</span>
+      <span class="pr-meta"><b>${escapeHtml(r.host || 'Хост')}</b> · ${mapName} · ${r.size}×${r.size} · ${r.humans}/${r.max}${playing ? ' · матч идёт' : ''}</span>
+      <button class="pr-join" data-code="${escapeHtml(r.code)}" ${full || playing ? 'disabled' : ''}>${playing ? 'ИДЁТ' : full ? 'ПОЛНО' : 'ВОЙТИ'}</button>
+    </div>`;
+  }).join('');
+}
+
+function copyRoomLink() {
+  const link = $('room-link').textContent;
+  const done = () => setLobbyStatus('Ссылка скопирована: ' + link, 'ok');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(link).then(done).catch(() => fallbackCopy(link, done));
+  } else fallbackCopy(link, done);
+}
+function fallbackCopy(text, done) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    done();
+  } catch { setLobbyStatus('Не удалось скопировать. Выдели ссылку вручную: ' + text, 'warn'); }
+}
+
+function leaveRoom(toHome) {
+  if (net) net.leave();
+  roomIsHost = false;
+  if (toHome) {
+    showLobbyPane('home');
+    setLobbyStatus('Ты вышел из комнаты.', '');
+  }
+  if (ui.loaded && game.netClient) {
+    // вышли из онлайн-матча — в меню
+    toMenu();
+  }
+}
+$('lobby-close').addEventListener('click', () => {
+  if (net && net.active && net.inGame) {
+    // из лобби посреди матча просто закрыть нельзя — выходим из комнаты
+    leaveRoom(true);
+  } else if (net && net.active) {
+    leaveRoom(true);
+  }
+  showScreen('title');
+});
 
 // ------------------------------------------------------------------ клик-лок
 viewport.addEventListener('click', () => {

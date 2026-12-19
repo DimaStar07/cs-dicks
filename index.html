@@ -108,24 +108,112 @@
         <h2>ОНЛАЙН-ЛОББИ</h2>
         <button class="close-btn" id="lobby-close">×</button>
       </div>
-      <p class="lobby-note">
-        Играй с друзьями по одной ссылке. Хост создаёт лобби — остальные вводят код.
-        Свободные места занимают боты. Если хост — ты, сервер крутится в браузере.
-      </p>
-      <div class="lobby-grid">
-        <div class="lobby-box">
-          <div class="panel-title">СОЗДАТЬ</div>
-          <button id="btn-host" class="btn-play sm">СОЗДАТЬ ЛОББИ</button>
-          <div id="host-code" class="host-code"></div>
+
+      <div id="lobby-home">
+        <p class="lobby-note">
+          Играй с друзьями по одной ссылке. Хост создаёт лобби — остальные вводят код
+          или выбирают комнату из списка. Свободные места занимают боты.
+          Сервер — браузер хоста; пока он в игре, матч идёт у всех.
+        </p>
+        <div class="lobby-name-row">
+          <label class="lobby-lbl">ТВОЙ НИК</label>
+          <input id="lobby-nick" class="code-input nick" maxlength="14" placeholder="БОЕЦ" autocomplete="off">
         </div>
-        <div class="lobby-box">
-          <div class="panel-title">ПОДКЛЮЧИТЬСЯ</div>
-          <input id="join-code" class="code-input" placeholder="КОД ИЛИ ССЫЛКА" autocomplete="off">
-          <button id="btn-join" class="btn-play sm">ВОЙТИ</button>
+        <div class="lobby-grid">
+          <div class="lobby-box">
+            <div class="panel-title">СОЗДАТЬ КОМНАТУ</div>
+            <div class="lobby-opts">
+              <div class="lo-group">
+                <span class="lo-lbl">КАРТА</span>
+                <div class="lo-btns" id="lobby-map">
+                  <button class="lo-btn sel" data-map="dust2">DUST II</button>
+                  <button class="lo-btn" data-map="anubis">ANUBIS</button>
+                </div>
+              </div>
+              <div class="lo-group">
+                <span class="lo-lbl">ФОРМАТ</span>
+                <div class="lo-btns" id="lobby-size">
+                  <button class="lo-btn" data-size="3">3 × 3</button>
+                  <button class="lo-btn sel" data-size="5">5 × 5</button>
+                </div>
+              </div>
+              <label class="check-row"><input type="checkbox" id="lobby-public" checked> показывать в списке публичных комнат</label>
+            </div>
+            <button id="btn-host" class="btn-play sm">СОЗДАТЬ ЛОББИ</button>
+          </div>
+          <div class="lobby-box">
+            <div class="panel-title">ПОДКЛЮЧИТЬСЯ ПО КОДУ</div>
+            <input id="join-code" class="code-input" placeholder="КОД ИЛИ ССЫЛКА" autocomplete="off">
+            <div class="lobby-opts">
+              <div class="lo-group">
+                <span class="lo-lbl">ЗА КОГО ИГРАТЬ</span>
+                <div class="lo-btns" id="lobby-team">
+                  <button class="lo-btn sel" data-team="auto">АВТО</button>
+                  <button class="lo-btn" data-team="t">T</button>
+                  <button class="lo-btn" data-team="ct">CT</button>
+                </div>
+              </div>
+            </div>
+            <button id="btn-join" class="btn-play sm">ВОЙТИ</button>
+          </div>
+        </div>
+        <div class="lobby-rooms-wrap">
+          <div class="panel-title">ПУБЛИЧНЫЕ КОМНАТЫ <small id="lobby-rooms-n">0</small></div>
+          <div id="lobby-rooms" class="lobby-rooms"><div class="lobby-empty">Пока никого. Создай свою комнату — она появится здесь у всех.</div></div>
+        </div>
+        <div id="lobby-status" class="lobby-status"></div>
+      </div>
+
+      <div id="lobby-room" class="lobby-room hidden">
+        <div class="room-head">
+          <div>
+            <div class="room-code-lbl">КОД КОМНАТЫ</div>
+            <div class="room-code" id="room-code">—</div>
+          </div>
+          <button id="room-copy" class="btn-online">СКОПИРОВАТЬ ССЫЛКУ</button>
+        </div>
+        <div id="room-link" class="room-link"></div>
+        <div class="room-grid">
+          <div class="lobby-box">
+            <div class="panel-title">ИГРОКИ <small id="room-count">1</small></div>
+            <div id="lobby-players" class="lobby-players"></div>
+          </div>
+          <div class="lobby-box" id="room-settings">
+            <div class="panel-title">НАСТРОЙКИ КОМНАТЫ</div>
+            <div class="lobby-opts">
+              <div class="lo-group">
+                <span class="lo-lbl">КАРТА</span>
+                <div class="lo-btns" id="room-map">
+                  <button class="lo-btn sel" data-map="dust2">DUST II</button>
+                  <button class="lo-btn" data-map="anubis">ANUBIS</button>
+                </div>
+              </div>
+              <div class="lo-group">
+                <span class="lo-lbl">ФОРМАТ</span>
+                <div class="lo-btns" id="room-size">
+                  <button class="lo-btn" data-size="3">3 × 3</button>
+                  <button class="lo-btn sel" data-size="5">5 × 5</button>
+                </div>
+              </div>
+            </div>
+            <div id="room-wait" class="room-wait"></div>
+          </div>
+        </div>
+        <div class="lobby-box hidden" id="room-myteam">
+          <div class="panel-title">ТВОЯ СТОРОНА</div>
+          <div class="lo-btns" id="room-team">
+            <button class="lo-btn" data-team="t">ТЕРРОРИСТЫ</button>
+            <button class="lo-btn" data-team="ct">СПЕЦНАЗ</button>
+            <button class="lo-btn sel" data-team="auto">АВТО</button>
+          </div>
+        </div>
+        <div class="room-actions">
+          <button id="btn-room-start" class="btn-play sm">НАЧАТЬ МАТЧ</button>
+          <button id="btn-room-leave" class="btn-ghost">ВЫЙТИ</button>
         </div>
       </div>
-      <div id="lobby-status" class="lobby-status"></div>
-      <div id="lobby-players" class="lobby-players"></div>
+
+      <div id="lobby-status2" class="lobby-status"></div>
     </div>
   </div>
 
@@ -192,6 +280,7 @@
     <div class="center-msg" id="center-msg"></div>
     <div class="spectate-msg" id="spectate-msg"></div>
     <div class="fps" id="fps">60</div>
+    <div class="net-hud" id="net-hud"></div>
     <div class="hint-bomb" id="hint-bomb"></div>
   </div>
 

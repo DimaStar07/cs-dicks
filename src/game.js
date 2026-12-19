@@ -39,7 +39,7 @@ export const DIFFICULTY = {
   insane: { aim: 0.92, react: 0.11, spray: 0.92, speed: 1.15, fov: 1.0, name: 'ЧЛЕН-БОГ' },
 };
 
-const BOT_NAMES = [
+export const BOT_NAMES = [
   'Членозавр', 'Головка', 'Ствол', 'Шланг', 'Батон', 'Колбаса', 'Огурец',
   'Кабан', 'Пельмень', 'Бублик', 'Хобот', 'Сарделька', 'Кабачок', 'Морковка',
   'Баклажан', 'Палочка', 'Труба', 'Сосиска', 'Штырь', 'Кукуруза',
@@ -57,6 +57,8 @@ class FighterPawn {
     this.game = game;
     this.f = new Fighter(game.scene, team, kind, name);
     this.isBot = isBot;
+    this.remote = false;      // онлайн: паун другого игрока (ввод приходит по сети)
+    this.netId = null;
     this.name = name;
     this.team = team;
     this.input = {
@@ -191,6 +193,17 @@ class FighterPawn {
   }
 
   selectSlot(slot) {
+    if (this === this.game.player && this.game.netClient) {
+      // клиент: выбор слота/гранаты исполняет хост
+      if (slot >= 4) {
+        const keys = Object.keys(this.grenades).filter((k) => this.grenades[k] > 0);
+        const key = keys[slot - 4];
+        if (key) this.game._netNade = key;
+      } else {
+        this.game._netSlot = slot;
+      }
+      return;
+    }
     if (slot === 1 && this.primary) this._switchTo(this.primary);
     else if (slot === 2 && this.secondary) this._switchTo(this.secondary);
     else if (slot === 3) this._switchTo('knife');
@@ -278,6 +291,8 @@ export class Game {
     this.quality = opts.quality || 'high';
     this.onEvent = opts.onEvent || (() => {});
     this.onState = opts.onState || (() => {});
+    this.net = null;          // сетевой слой (net.js)
+    this.netClient = false;   // true — мы клиент: свой ввод предсказываем, остальное из снапшотов
 
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     // Защита от потери WebGL-контекста и от ошибок рендера: без этого при
@@ -649,12 +664,18 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- match
-  startMatch({ team = 't', botCount = 4, difficulty = 'normal', mapId = 'dust2', mode = 'defusal' } = {}) {
+  startMatch({ team = 't', botCount = 4, difficulty = 'normal', mapId = 'dust2', mode = 'defusal', roster = null } = {}) {
     this.audio.start();
     this.audio.resume();
     this.difficulty = DIFFICULTY[difficulty] || DIFFICULTY.normal;
-    this.loadMap(mapId);
-    this.clearEntities();
+    // рематч/перезапуск на той же карте: не пересобираем карту (это секунды
+    // на компиляцию шейдеров и PMREM), только чистим паунов и эффекты
+    if (roster && this.map && this.mapDef && this.mapDef.id === mapId) {
+      this.clearEntities();
+    } else {
+      this.loadMap(mapId);
+      this.clearEntities();
+    }
     this.match = {
       mapId, team, mode,
       round: 0,
@@ -667,41 +688,454 @@ export class Game {
       over: false,
       startedAt: performance.now(),
       halfSwapped: false,
+      online: !!(this.net && this.net.role === 'host'),
+      spawnSnap: {},
     };
     this.bomb = { state: 'carried', pos: new THREE.Vector3(), timer: 0, carrier: null, defusing: null, plantedAt: 0, site: null, droppedAt: 0 };
     this.pickupQueue = [];
     this.roundKills = [];
+    this.netClient = false;
+    this.netSlot = 0;
+    this._netReload = false;
+    this._netSlot = 0;
+    this._netNade = null;
 
     const names = BOT_NAMES.slice().sort(() => Math.random() - 0.5);
     let ni = 0;
-    const make = (tm, isPlayer) => {
-      const name = isPlayer ? 'ТЫ' : names[ni++ % names.length];
-      const pw = new FighterPawn(this, tm, isPlayer ? 'player' : 'bot', name, !isPlayer);
-      if (!isPlayer) pw.controller = new BotAI(this, pw);
-      else this.player = pw;
+    const addPawn = (tm, isPlayer, name, opts = {}) => {
+      const pw = new FighterPawn(this, tm, isPlayer ? 'player' : (opts.remote ? 'player' : 'bot'), name, !isPlayer && !opts.remote);
+      pw.remote = !!opts.remote;
+      pw.netId = opts.netId || null;
+      if (!isPlayer && !pw.remote) pw.controller = new BotAI(this, pw);
+      if (isPlayer) this.player = pw;
       pw.money = 800;
       pw.loadoutBought = false;
       // стартовые пистолеты по команде
       pw.secondary = tm === 't' ? 'glock' : 'usp';
       pw.f.weapons.secondary = pw.secondary;
+      pw.f.weapons.primary = null;
       pw.weaponKey = 'knife';
       pw.syncWeaponModel();
       this.pawns.push(pw);
-      if (!isPlayer) this.bots.push(pw);
+      if (!isPlayer && !pw.remote) this.bots.push(pw);
       return pw;
     };
 
-    // состав: игрок + боты своей команды, боты врагов
-    const teamSize = Math.max(1, Math.min(5, botCount + 1));
-    make(team, true);
-    for (let i = 1; i < teamSize; i++) make(team, false);
-    for (let i = 0; i < teamSize; i++) make(team === 't' ? 'ct' : 't', false);
+    if (roster) {
+      // онлайн-матч: состав задаёт хост (люди + добивающие боты)
+      for (const r of roster) {
+        addPawn(r.team, !!r.local, r.local ? 'ТЫ' : r.name, { remote: !r.local && !r.bot, netId: r.netId });
+      }
+    } else {
+      // локальный матч: игрок + боты своей команды, боты врагов
+      const make = (tm, isPlayer) => addPawn(tm, isPlayer, isPlayer ? 'ТЫ' : names[ni++ % names.length]);
+      const teamSize = Math.max(1, Math.min(5, botCount + 1));
+      make(team, true);
+      for (let i = 1; i < teamSize; i++) make(team, false);
+      for (let i = 0; i < teamSize; i++) make(team === 't' ? 'ct' : 't', false);
+    }
 
     this.mode = 'playing';
     this.startRound(true);
     if (this.player) this.player.f.group.visible = false;
     this._attachViewModel();
     if (!this._raf) this._loop();
+  }
+
+  // ---------------------------------------------------------------- онлайн
+  /** Клиент: собрать локальный матч по первому снапшоту хоста и перейти в режим зеркала. */
+  startClientMatch(s, myId) {
+    // локальный игрок — тот, у кого netId совпал с нашим
+    let localTeam = 't';
+    const roster = (s.r || []).map((x) => {
+      const isLocal = !x[2] && x[3] === myId;
+      if (isLocal) localTeam = x[0];
+      return { team: x[0], name: x[1], bot: !!x[2], netId: x[3] || null, local: isLocal };
+    });
+    if (this._clientMapId !== s.mp) {
+      this.difficulty = DIFFICULTY[s.diff] || DIFFICULTY.normal;
+      this.loadMap(s.mp);
+      this.clearEntities();
+      this._clientMapId = s.mp;
+      this.match = this.lazyMatch(s.mp, localTeam);
+      this.bomb = { state: 'carried', pos: new THREE.Vector3(), timer: 0, carrier: null, defusing: null, plantedAt: 0, site: null, droppedAt: 0 };
+      this.pickupQueue = [];
+      this.roundKills = [];
+    } else if (this.match) {
+      this.match.team = localTeam;
+      this.match.online = true;
+    }
+    // подчищаем клиентские «лежачие стволы» прошлого матча
+    if (this._clientPickups) {
+      for (const c of this._clientPickups) if (c.mesh) { this.scene.remove(c.mesh); this._disposeObjGroup(c.mesh); }
+      this._clientPickups = [];
+    }
+    this.netClient = true;
+    this.netSlot = 0;
+    this.match.over = false;
+    this.match.pendingMatchEnd = null;
+    this.match.online = true;
+    this.mode = 'playing';
+    this.spectate = null;
+    // пересоздаём состав (ссылки на паунов живут в снапшотах по индексу)
+    for (const p of this.pawns) p.f.dispose();
+    this.pawns.length = 0;
+    this.bots.length = 0;
+    this.player = null;
+    for (const r of roster) {
+      this._clientAddPawn(r.team, r.name, r.local, r.netId, r.bot);
+    }
+    this._interp = [];
+    this._lastSnapRound = -1;
+    this._attachViewModel();
+    if (this.player) this.player.f.group.visible = false;
+    if (!this._raf) this._loop();
+  }
+
+  lazyMatch(mapId, team) {
+    return {
+      mapId, team, mode: 'defusal', round: 0, scoreT: 0, scoreCT: 0, lossT: 0, lossCT: 0,
+      phase: 'buy', phaseT: ROUND.freeze, winner: null, reason: '', over: false,
+      startedAt: performance.now(), halfSwapped: false, pendingMatchEnd: null, online: true,
+    };
+  }
+
+  _clientAddPawn(team, name, local, netId, isBot) {
+    const pw = new FighterPawn(this, team, local ? 'player' : 'bot', local ? 'ТЫ' : name, !!isBot);
+    pw.remote = !local && !isBot;
+    pw.netId = netId || null;
+    pw.isBot = !!isBot;
+    if (local) this.player = pw;
+    pw.money = 800;
+    pw.secondary = team === 't' ? 'glock' : 'usp';
+    pw.f.weapons.secondary = pw.secondary;
+    pw.f.weapons.primary = null;
+    pw.weaponKey = 'knife';
+    pw.syncWeaponModel();
+    this.pawns.push(pw);
+    if (isBot && !local) this.bots.push(pw);
+    return pw;
+  }
+
+  /** Клиент: применить снапшот хоста (зеркало). */
+  applyClientSnapshot(s) {
+    const m = this.match;
+    if (!m) return;
+    if (this._lastSnapRound !== s.rd) {
+      const first = this._lastSnapRound === -1;
+      this._lastSnapRound = s.rd;
+      if (!first) {
+        // начало нового раунда у клиента: та же чистка, что и в startRound
+        for (const p of this.pawns) { p.roundDead = false; p.plantProgress = 0; p.defuseProgress = 0; p.reloading = 0; p.switchCd = 0; p.recoil.x = 0; p.recoil.y = 0; p.spreadHeat = 0; }
+        for (const pr of this.projectiles) {
+          if (!pr.mesh) continue;
+          this.scene.remove(pr.mesh);
+          pr.mesh.geometry?.dispose();
+          pr.mesh.material?.dispose();
+        }
+        this.projectiles.length = 0;
+        this.effects.clear();
+        this.smokes.length = 0;
+        if (this.pickupQueue) {
+          for (const it of this.pickupQueue) { if (it.mesh) { this.scene.remove(it.mesh); this._disposeObjGroup(it.mesh); } }
+          this.pickupQueue.length = 0;
+        }
+        if (this._clientPickups) {
+          for (const c of this._clientPickups) if (c.mesh) { this.scene.remove(c.mesh); this._disposeObjGroup(c.mesh); }
+          this._clientPickups = [];
+        }
+        for (const d of this.decals) {
+          this.scene.remove(d);
+          if (d.geometry && !d.geometry.userData?.shared) d.geometry.dispose();
+          if (d.material && !d.material.userData?.shared) d.material.dispose();
+        }
+        this.decals.length = 0;
+        this._buf = [];
+      }
+    }
+    m.phase = s.ph;
+    m.phaseT = s.pt;
+    m.round = s.rd;
+    m.scoreT = s.st;
+    m.scoreCT = s.sc;
+    m.winner = s.wi || null;
+    m.reason = s.rs || '';
+    m.over = !!s.ov;
+    const b = this.bomb;
+    const pb = s.b;
+    if (pb) {
+      const st = pb[0];
+      const prevState = b.state;
+      b.state = st === 1 ? 'planted' : st === 2 ? 'dropped' : st === 0 ? 'carried' : 'exploded';
+      b.timer = pb[1] || 0;
+      if (pb[1] != null) b.pos.set(pb[2] || 0, 0, pb[3] || 0);
+      const site = pb[4] ? this.mapDef.sites.find((x) => x.key === pb[4]) : null;
+      if (site) b.site = site;
+      if (b.state === 'planted' && prevState !== 'planted' && !b.mesh) this._spawnBombMesh(b.pos);
+      if (b.state !== 'planted' && b.mesh) {
+        this.scene.remove(b.mesh);
+        b.mesh.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+        b.mesh = null; b.light = null;
+      }
+      if (b.state === 'planted' && b.mesh && b.light) {
+        const blink = Math.sin(this.time * (b.timer < 10 ? 20 : 9)) > 0 ? 1 : 0.15;
+        b.light.material.color.setRGB(blink, blink * 0.16, 0.02);
+        this._beepT = (this._beepT || 0) - 0.05;
+        if (this._beepT <= 0) {
+          const fast = b.timer < 10;
+          this._beepT = fast ? 0.16 : (b.timer < 25 ? 0.5 : 1.0);
+          if (blink > 0.5) this.audio.bombBeep(fast ? 2 : 1);
+        }
+      }
+    }
+    if (s.pk) {
+      // подобранные/выпавшие стволы: только визуал
+      if (!this._clientPickups) this._clientPickups = [];
+      const seen = new Set();
+      for (const pk of s.pk) {
+        const k = pk[0] + ':' + Math.round(pk[1] * 4) + ':' + Math.round(pk[2] * 4);
+        seen.add(k);
+        if (!this._clientPickups.find((c) => c.k === k)) {
+          let mesh = null;
+          try {
+            mesh = buildWorldWeapon(pk[0]);
+            mesh.position.set(pk[1], 0.16, pk[2]);
+            mesh.rotation.set(0, 0.8, Math.PI / 2);
+            this.scene.add(mesh);
+          } catch {}
+          this._clientPickups.push({ k, mesh });
+        }
+      }
+      for (let i = this._clientPickups.length - 1; i >= 0; i--) {
+        if (!seen.has(this._clientPickups[i].k)) {
+          const c = this._clientPickups[i];
+          if (c.mesh) { this.scene.remove(c.mesh); this._disposeObjGroup(c.mesh); }
+          this._clientPickups.splice(i, 1);
+        }
+      }
+    }
+
+    const arr = s.p;
+    const now = performance.now();
+    const cur = (this._interp = this._interp || []);
+    const n = Math.min(this.pawns.length, arr.length);
+    for (let i = 0; i < n; i++) {
+      const p = this.pawns[i];
+      const a = arr[i];
+      // [x,y,z,yaw,pitch,hp,arm,rl,_,kills,deaths,money,flags,weapon,ammo,reserve,crouch,hasBomb]
+      // в онлайне у клиента ВСЕ пауны (кроме самого игрока) — remote, интерполируются
+      const flags = a[12] || 0;
+      const prevAlive = p.alive;
+      p.alive = !!(flags & 1);
+      p.reloading = a[7] || 0;
+      p.scoped = (flags & 2) ? 1 : 0;
+      p.blind = (flags & 4) ? 10 : 0;
+      p.input.aimFocus = !!(flags & 8);
+      p.input.crouch = !!(flags & 16);
+      p.f.hasDefuser = !!(flags & 32);
+      p.f.hasBomb = !!(flags & 64);
+      p.plantProgress = (flags & 128) ? 0.5 : 0;
+      p.money = a[11] || 0;
+      if (p.f.hp !== a[5] && a[5] < p.f.hp && !p.remote && p !== this.player) p.f.hitFlash = 0.16;
+      p.f.hp = a[5];
+      p.f.armor = a[6] || 0;
+      p.f.helmet = !!p.f.helmet;
+      // инвентарь (стволы/пистолет/гранаты) — из снапшота
+      const inv = s.inv && s.inv[i];
+      if (inv) {
+        p._remotePrimary = inv[0] || null;
+        if (p.primary !== p._remotePrimary) {
+          p.primary = p._remotePrimary;
+          if (p.f.weapons) p.f.weapons.primary = p.primary;
+        }
+        const sec = inv[1] || (p.team === 't' ? 'glock' : 'usp');
+        if (p.secondary !== sec) {
+          p.secondary = sec;
+          if (p.f.weapons) p.f.weapons.secondary = sec;
+        }
+        p.defuser = !!inv[2];
+        const gr = inv[3] || {};
+        p.grenades = gr;
+      }
+      const wkey = a[13] || 'knife';
+      if (p.weaponKey !== wkey) {
+        p.weaponKey = wkey;
+        p.f.weapon = wkey;
+        if (WEAPONS[wkey] && WEAPONS[wkey].slot === 'primary') {
+          p.primary = wkey;
+          p.f.weapons.primary = wkey;
+        } else if (WEAPONS[wkey] && WEAPONS[wkey].slot === 'secondary') {
+          p.secondary = wkey;
+          p.f.weapons.secondary = wkey;
+        }
+        p.syncWeaponModel();
+      }
+      p.f.ammo[wkey] = a[14] == null ? 0 : a[14];
+      p.f.ammo[wkey + ':reserve'] = a[15] || 0;
+      p.f.kills = a[9] || 0;
+      p.f.deaths = a[10] || 0;
+
+      if (!p.alive && prevAlive) {
+        // умер по снапшоту: заваливаем тело
+        p.f.hp = 0;
+        p.f.die(new THREE.Vector3(p.pos.x, 0, p.pos.z), p.input.yaw);
+        if (p === this.player) this.audio.death();
+      } else if (p.alive && !prevAlive) {
+        p.f.respawn(a[0], a[2], a[3] || 0);
+        p.f.hp = a[5];
+        p.roundDead = false;
+        p.plantProgress = 0;
+        p.defuseProgress = 0;
+        p.recoil.x = 0; p.recoil.y = 0;
+        p.spreadHeat = 0;
+        p.reloading = 0;
+        p.switchCd = 0;
+        if (p === this.player) this.spectate = null;
+      }
+      // спавн в начале раунда (или после смены сторон): у клиента нет своего
+      // startRound, поэтому позицию/угол новорождённого пауна ставим из снапшота
+      if (p.alive && p !== this.player && !p.remote && Math.hypot(a[0] - p.pos.x, a[2] - p.pos.z) > 4) {
+        p.pos.set(a[0], a[1] || 0, a[2]);
+        p.input.yaw = a[3] || 0;
+        p.input.pitch = a[4] || 0;
+        p.f.pos.set(a[0], a[1] || 0, a[2]);
+        p.f.yaw = a[3] || 0;
+      }
+
+      if (p === this.player && !p.alive && !this.spectate) {
+        this.spectate = this.pawns.find((x) => x !== p && x.team === p.team && x.alive) || null;
+      }
+      if (p === this.player) {
+        // свой паун: позицию/угол ведёт предсказание, снапшот только мягко правит
+        if (p.alive) {
+          const ex = a[0] - p.pos.x, ez = a[2] - p.pos.z;
+          const d = Math.hypot(ex, ez);
+          if (d > 2.5) { p.pos.x = a[0]; p.pos.z = a[2]; p.pos.y = a[1] || 0; }
+          else if (d > 0.05) { p.pos.x += ex * 0.25; p.pos.z += ez * 0.25; p.pos.y += ((a[1] || 0) - p.pos.y) * 0.3; }
+        } else {
+          p.pos.set(a[0], a[1] || 0, a[2]);
+          p.input.yaw = a[3] || 0;
+          p.input.pitch = a[4] || 0;
+        }
+        p.f.hp = a[5];
+        p.f.armor = a[6] || 0;
+      } else {
+        let st = cur[i];
+        if (!st) st = cur[i] = { a: [a[0], a[1] || 0, a[2], a[3] || 0, a[4] || 0], b: [a[0], a[1] || 0, a[2], a[3] || 0, a[4] || 0], t: now };
+        else {
+          st.a = st.b;
+          st.b = [a[0], a[1] || 0, a[2], a[3] || 0, a[4] || 0];
+          st.t = now;
+        }
+        if (!s.noInt) {
+          // сразу чуть сдвигаем к цели, чтобы не отставать на целый интервал
+          p.pos.x += (st.b[0] - p.pos.x) * 0.2;
+          p.pos.z += (st.b[2] - p.pos.z) * 0.2;
+          p.pos.y += (st.b[1] - p.pos.y) * 0.2;
+        }
+      }
+    }
+    // счёт живых по фазам — для раунд-логики/HUD уже есть в emitState
+    this._clientSnapshotApplied = true;
+  }
+
+  /** Хост: клиент ушёл — его паун становится ботом, чтобы команда не осталась без игрока. */
+  takeoverBot(p) {
+    if (!p) return;
+    // имя не меняем: оно должно совпадать с ростeром (s.r) в снапшотах,
+    // иначе у остальных клиентов тот же паун называется по-старому
+    p.remote = false;
+    p.isBot = true;
+    p.netId = null;
+    p.controller = new BotAI(this, p);
+    if (!this.bots.includes(p)) this.bots.push(p);
+  }
+
+  /** Хост: покупка для удалённого пауна. Возвращает true, если покупка прошла. */
+  buyItem(p, key) {
+    if (!p || !this.match || this.match.phase !== 'buy') return false;
+    const m = /^(.*):(\d+)$/.exec(String(key || ''));
+    if (!m) return false;
+    const k = m[1];
+    const idx = +(m[2] || 0);
+    const price = (WEAPONS[k] ? WEAPONS[k].price : (GEAR[k] ? GEAR[k].price : 99999));
+    if (!WEAPONS[k] && !GEAR[k]) return false;
+    if (WEAPONS[k]) {
+      const w = WEAPONS[k];
+      if (w.team !== 'both' && w.team !== p.team) return false;
+      if (w.slot === 'grenade' && (p.grenades[k] || 0) >= (w.maxCarry || 1)) return false;
+      if (w.slot === 'primary' && p.primary === k) return false;
+      if (w.slot === 'secondary' && p.secondary === k) return false;
+    } else {
+      const g = GEAR[k];
+      if (g.kind === 'armor') {
+        if (k === 'armorhelmet' && p.helmet) return false;
+        if (k === 'armor' && p.armor >= 100) return false;
+      } else if (g.kind === 'defuser') {
+        if (p.team !== 'ct' || p.defuser) return false;
+      }
+    }
+    if (p.money < price) return false;
+    p.money -= price;
+    if (WEAPONS[k]) {
+      p.giveWeapon(k);
+    } else {
+      const g = GEAR[k];
+      if (g.kind === 'armor') {
+        p.armor = 100;
+        if (k === 'armorhelmet') p.helmet = true;
+        p.f.armor = p.armor; p.f.helmet = p.helmet;
+      } else if (g.kind === 'defuser') {
+        p.defuser = true; p.f.hasDefuser = true;
+      }
+    }
+    p.money = clamp(p.money, 0, 16000);
+    return true;
+  }
+
+  /** Хост: компактный снапшот мира для клиентов. */
+  makeSnapshot() {
+    const m = this.match;
+    if (!m) return null;
+    const packFlags = (p) => {
+      let f = 0;
+      if (p.alive) f |= 1;
+      if (p.scoped > 0) f |= 2;
+      if (p.blind > 0) f |= 4;
+      if (p.input.aimFocus) f |= 8;
+      if (p.input.crouch) f |= 16;
+      if (p.f.hasDefuser) f |= 32;
+      if (p.f.hasBomb) f |= 64;
+      if (p.plantProgress > 0.01) f |= 128;
+      return f;
+    };
+    const b = this.bomb;
+    let pb = null;
+    const bstate = b.state === 'planted' ? 1 : b.state === 'dropped' ? 2 : b.state === 'carried' ? 0 : 3;
+    pb = [bstate, b.state === 'planted' ? +b.timer.toFixed(1) : 0,
+      +b.pos.x.toFixed(1), +b.pos.z.toFixed(1), b.site && b.state === 'planted' ? b.site.key : ''];
+    this._snapQ = ((this._snapQ || 0) + 1) & 0xffff;
+    this._snapT = (this._snapT || 0) + 0.05;
+    return {
+      t: 's', q: this._snapQ,
+      mp: m.mapId, diff: this.difficulty === DIFFICULTY.easy ? 'easy' : this.difficulty === DIFFICULTY.hard ? 'hard' : this.difficulty === DIFFICULTY.insane ? 'insane' : 'normal',
+      ph: m.phase, pt: +m.phaseT.toFixed(2), rd: m.round, st: m.scoreT, sc: m.scoreCT,
+      wi: m.winner, rs: m.reason, ov: m.over ? 1 : 0, tm: m.team,
+      b: pb,
+      p: this.pawns.map((p) => [
+        +p.pos.x.toFixed(2), +p.pos.y.toFixed(2), +p.pos.z.toFixed(2),
+        +p.input.yaw.toFixed(3), +p.input.pitch.toFixed(3),
+        Math.max(0, Math.round(p.f.hp)), Math.round(p.f.armor),
+        +p.reloading.toFixed(2), 0,
+        p.f.kills, p.f.deaths, p.money, packFlags(p), p.weaponKey,
+        p.weapon.mag ? (p.f.ammo[p.weaponKey] || 0) : null,
+        p.weapon.mag ? (p.f.ammo[p.weaponKey + ':reserve'] || 0) : 0,
+        +p.f.crouch.toFixed(2), p.f.hasBomb ? 1 : 0,
+      ]),
+      pk: (this.pickupQueue || []).map((it) => [it.key, +it.pos.x.toFixed(2), +it.pos.z.toFixed(2)]),
+      // клиенту: его основное/пистолет/гранаты (у клиента нет своего инвентаря)
+      inv: this.pawns.map((p) => [p.primary || '', p.secondary || '', p.defuser ? 1 : 0, p.grenades || {}]),
+    };
   }
 
   _swapSides() {
@@ -752,56 +1186,73 @@ export class Game {
     this.bomb.defusing = null;
     if (this.bomb.mesh) { this.scene.remove(this.bomb.mesh); this.bomb.mesh = null; }
 
-    // позиции: каждому пауну — своя точка, без наложения тел друг на друга
-    const spawnPts = {};
+    // позиции: каждому пауну — своя точка, без наложения тел друг на друга.
+    // В онлайне (match.online) позиции, углы и носитель бомбы фиксируются один
+    // раз по индексу пауна в этом же списке this.pawns — у хоста и клиентов
+    // порядок состава одинаковый, поэтому все видят одно и то же.
+    const online = !!this.match.online;
+    const teamPts = { t: [], ct: [] };
     for (const team of ['t', 'ct']) {
       const pts = this._spawnPoints.filter((s) => s.team === team).slice();
-      // перемешиваем и раздаём по одной
-      for (let i = pts.length - 1; i > 0; i--) {
-        const j = (Math.random() * (i + 1)) | 0;
-        [pts[i], pts[j]] = [pts[j], pts[i]];
+      if (!online) {
+        for (let i = pts.length - 1; i > 0; i--) {
+          const j = (Math.random() * (i + 1)) | 0;
+          [pts[i], pts[j]] = [pts[j], pts[i]];
+        }
       }
-      spawnPts[team] = pts;
+      teamPts[team] = pts;
     }
-    const used = { t: 0, ct: 0 };
-    // сначала игрок, чтобы ему не досталось место бота
-    const ordered = this.pawns.slice().sort((a, b) => (a.isBot ? 1 : 0) - (b.isBot ? 1 : 0));
-    for (const p of ordered) {
-      const list = spawnPts[p.team];
-      // игрок всегда в центре спавна (лицом в карту); боты — по кольцу вокруг
-      let pt;
-      if (!p.isBot) {
-        pt = { x: this.map.spawn[p.team].x, z: this.map.spawn[p.team].z };
-        // убираем эту точку из списка ботов, чтобы никто не стоял в игроке
-        const idx = list.findIndex((q) => Math.hypot(q.x - pt.x, q.z - pt.z) < 3.0);
-        if (idx >= 0) list.splice(idx, 1);
-      } else {
-        pt = list[used[p.team] % list.length] || this.map.spawn[p.team];
-        used[p.team]++;
+    if (!this.match.spawnSnap) this.match.spawnSnap = {};
+    const snapKey = 'r' + m.round;
+    if (!this.match.spawnSnap[snapKey]) {
+      const sp = { pts: [] };
+      const usedT = { t: 0, ct: 0 };
+      for (let i = 0; i < this.pawns.length; i++) {
+        const p = this.pawns[i];
+        const def = this.mapDef.spawns[p.team];
+        let pt;
+        if (!online && p === this.player) {
+          pt = { x: this.map.spawn[p.team].x, z: this.map.spawn[p.team].z };
+        } else if (!online && !p.isBot) {
+          pt = { x: this.map.spawn[p.team].x, z: this.map.spawn[p.team].z };
+        } else {
+          const list = teamPts[p.team];
+          pt = list[usedT[p.team] % Math.max(1, list.length)] || this.map.spawn[p.team];
+          usedT[p.team]++;
+        }
+        sp.pts.push({ x: +pt.x.toFixed(2), z: +pt.z.toFixed(2), yaw: +(def.yaw + rand(-0.15, 0.15)).toFixed(3) });
       }
-      const def = this.mapDef.spawns[p.team];
-      p.pos.set(pt.x, 0, pt.z);
-      p.input.yaw = def.yaw + rand(-0.15, 0.15);
+      const tsIdx = [];
+      for (let i = 0; i < this.pawns.length; i++) if (this.pawns[i].team === 't') tsIdx.push(i);
+      sp.carrier = tsIdx.length ? tsIdx[(Math.random() * tsIdx.length) | 0] : -1;
+      sp.count = this.pawns.length;
+      this.match.spawnSnap[snapKey] = sp;
+    }
+    let sp = this.match.spawnSnap[snapKey];
+    if (sp.count !== this.pawns.length) {
+      // состав изменился (например, клиент отключился) — пересобираем
+      delete this.match.spawnSnap[snapKey];
+      if (online) { m.round--; return this.startRound(first); }
+    }
+    for (let i = 0; i < this.pawns.length; i++) {
+      const p = this.pawns[i];
+      const rec = sp.pts[i] || { x: this.map.spawn[p.team].x, z: this.map.spawn[p.team].z, yaw: this.mapDef.spawns[p.team].yaw };
+      p.pos.set(rec.x, 0, rec.z);
+      p.input.yaw = rec.yaw;
       p.input.pitch = 0;
-      p.resetForRound({ x: pt.x, z: pt.z }, p.input.yaw);
+      p.resetForRound({ x: rec.x, z: rec.z }, rec.yaw);
       p.roundDead = false;
       p.plantProgress = 0;
       p.defuseProgress = 0;
       if (p.controller) p.controller.onRoundStart();
-      if (!p.isBot) {
-        this.player = p;
-        this.spectate = null;
-      }
     }
-    // назначаем носителя бомбы (после respawn, который сбрасывает hasBomb)
-    const ts = this.pawns.filter((p) => p.team === 't');
-    if (ts.length) {
-      const carrier = ts[(Math.random() * ts.length) | 0];
-      carrier.f.hasBomb = true;
-      carrier.f.roundDead = false;
-      this.bomb.carrier = carrier;
-    } else {
-      this.bomb.carrier = null;
+    {
+      // назначаем носителя бомбы (после respawn, который сбрасывает hasBomb)
+      for (const p of this.pawns) p.f.hasBomb = false;
+      const carrier = sp.carrier >= 0 && this.pawns[sp.carrier] && this.pawns[sp.carrier].team === 't'
+        ? this.pawns[sp.carrier] : (this.pawns.find((p) => p.team === 't') || null);
+      if (carrier) { carrier.f.hasBomb = true; this.bomb.carrier = carrier; }
+      else this.bomb.carrier = null;
     }
 
     // эффекты
@@ -865,7 +1316,13 @@ export class Game {
 
     // гонг окончания раунда — победный или проигрышный
     this.audio.roundEnd(winner === (this.player ? this.player.team : 't'));
-    this.onEvent({ type: 'roundEnd', winner, reason, scoreT: m.scoreT, scoreCT: m.scoreCT });
+    if (this.net && this.net.role === 'host' && this.match.online) {
+      // круг и счёт уходят клиентам только через снапшот: персональный круг
+      // клиента (roundEnd) не шлём broadcast'ом, чтобы не задвоить его
+      this.onEvent({ type: 'roundEnd', winner, reason, scoreT: m.scoreT, scoreCT: m.scoreCT });
+    } else {
+      this.onEvent({ type: 'roundEnd', winner, reason, scoreT: m.scoreT, scoreCT: m.scoreCT });
+    }
     this.emitState();
 
     if (m.scoreT >= 13 || m.scoreCT >= 13) {
@@ -890,6 +1347,8 @@ export class Game {
     if (dt <= 0) dt = 1 / 60;
     this.fpsAvg = this.fpsAvg * 0.94 + (1 / dt) * 0.06;
     this.time += dt;
+    // тикаем только если вкладка реально рисует: в headless/фоне rAF может
+    // не тикать, но клиент обязан принимать снапшоты в любом случае
     this.step(dt);
     // не рендерим пустоту в меню и на паузе — это грело GPU впустую
     if (this.mode === 'playing' || this.mode === 'matchEnd') this.render();
@@ -927,6 +1386,35 @@ export class Game {
     const m = this.match;
     if (!m) return;
 
+    if (this.netClient) {
+      // Клиент: мир авторитетно ведёт хост. Локально только ввод игрока
+      // (предсказание движения), интерполяция чужих паунов и анимации.
+      if (this.player && this.player.alive) this._applyInput(dt);
+      const pred = this.player;
+      for (const p of this.pawns) {
+        if (p.alive) {
+          if (p === pred) this._movePawn(p, dt);
+          else this._clientInterp(p, dt);
+        } else {
+          p.f.updateDead(dt);
+        }
+      }
+      // прогресс закладки/разминирования для HUD клиента (само действие исполняет хост)
+      if (pred && pred.alive) this._clientUseProgress(pred, dt);
+      // затухание отдачи/разброса прицела у себя
+      if (pred) {
+        pred.recoil.x *= Math.max(0, 1 - dt * 5.0);
+        pred.recoil.y *= Math.max(0, 1 - dt * 7.5);
+        pred.spreadHeat = Math.max(0, pred.spreadHeat - dt * (pred.input.fire ? 1.1 : 2.6));
+        if (pred.switchCd > 0) pred.switchCd -= dt;
+      }
+      this.effects.update(dt);
+      this._updateTimers(dt);
+      this._updateCamera(dt);
+      this.emitState();
+      return;
+    }
+
     if (m.phase === 'buy') {
       m.phaseT -= dt;
       if (m.phaseT <= 0) {
@@ -954,6 +1442,9 @@ export class Game {
 
     // управление игрока
     if (this.player && this.player.alive) this._applyInput(dt);
+
+    // онлайн-хост: разминка/фаза закупки для удалённых людей — их ввод уже в p.input
+    if (this.match.online) this._applyRemoteUse(dt);
 
     // боты
     for (const b of this.bots) if (b.controller) b.controller.think(dt);
@@ -1022,11 +1513,40 @@ export class Game {
     inp.fire = this.input.mouseDown && this.match.phase !== 'buy';
     inp.alt = this.input.mouse2;
     inp.reload = !!this.input.reloadQueued;
+    if (this.netClient && this.input.reloadQueued) this._netReload = true;
     this.input.reloadQueued = false;
     inp.use = k.has('KeyE');
 
-    // плант / разминирование
+    // плант / разминирование (у клиента это ведёт хост; прогресс придёт снапшотом)
+    if (!this.netClient) this._useProgress(p, dt);
+    // Граната: выбрал слот — держишь в руке, бросок по ЛКМ (как в CS)
+    if (p.grenadePending && !p.grenades[p.grenadePending]) p.grenadePending = null;
+    if (this.input.pendingGrenade) {
+      if (p.grenades[this.input.pendingGrenade] > 0) p.grenadePending = this.input.pendingGrenade;
+      this.input.pendingGrenade = null;
+    }
+    if (p.grenadePending) {
+      const down = !!this.input.mouseDown;
+      if (down && !this._firePrevGrenade) {
+        if (this.netClient) {
+          // клиент: бросок исполнит хост, себе лишь отправляем команду
+          this._netNade = p.grenadePending;
+          p.grenadePending = null;
+        } else {
+          this.throwGrenade(p, p.grenadePending);
+          if (!p.grenades[p.grenadePending]) p.grenadePending = null;
+        }
+      }
+      this._firePrevGrenade = down;
+    } else {
+      this._firePrevGrenade = false;
+    }
+  }
+
+  /** Плант/разминирование для одного пауна (локальный игрок — из _applyInput, удалённые — отсюда на хосте). */
+  _useProgress(p, dt) {
     const b = this.bomb;
+    const inp = p.input;
     if (b.state === 'planted') {
       if (p.team === 'ct' && inp.use && p.pos.distanceTo(b.pos) < 1.8) {
         p.input.crouch = true;
@@ -1036,6 +1556,7 @@ export class Game {
       } else {
         p.defuseProgress = Math.max(0, p.defuseProgress - dt * 2);
       }
+      if (p.team === 't') p.plantProgress = Math.max(0, p.plantProgress - dt * 2);
     } else if (b.state === 'carried' && b.carrier === p) {
       const site = this._siteAt(p.pos);
       if (site && inp.use) {
@@ -1049,23 +1570,73 @@ export class Game {
       } else {
         p.plantProgress = Math.max(0, p.plantProgress - dt * 2);
       }
-    }
-    // Граната: выбрал слот — держишь в руке, бросок по ЛКМ (как в CS)
-    if (p.grenadePending && !p.grenades[p.grenadePending]) p.grenadePending = null;
-    if (this.input.pendingGrenade) {
-      if (p.grenades[this.input.pendingGrenade] > 0) p.grenadePending = this.input.pendingGrenade;
-      this.input.pendingGrenade = null;
-    }
-    if (p.grenadePending) {
-      const down = !!this.input.mouseDown;
-      if (down && !this._firePrevGrenade) {
-        this.throwGrenade(p, p.grenadePending);
-        if (!p.grenades[p.grenadePending]) p.grenadePending = null;
-      }
-      this._firePrevGrenade = down;
     } else {
-      this._firePrevGrenade = false;
+      p.plantProgress = Math.max(0, p.plantProgress - dt * 2);
+      p.defuseProgress = Math.max(0, p.defuseProgress - dt * 2);
     }
+  }
+
+  /** Хост: плант/дефьюз для удалённых людей (их ввод приходит по сети, _applyInput не зовётся). */
+  _applyRemoteUse(dt) {
+    for (const p of this.pawns) {
+      if (!p.remote || !p.alive) continue;
+      this._useProgress(p, dt);
+    }
+  }
+
+  /** Клиент: локальный прогресс планта/дефьюза только для полоски HUD. */
+  _clientUseProgress(p, dt) {
+    const b = this.bomb;
+    const inp = p.input;
+    if (b.state === 'planted') {
+      if (p.team === 'ct' && inp.use && p.pos.distanceTo(b.pos) < 1.8) {
+        const rate = (p.f.hasDefuser || p.defuser) ? 1 / ROUND.defuseKit : 1 / ROUND.defuse;
+        p.defuseProgress = Math.min(1, p.defuseProgress + dt * rate);
+      } else p.defuseProgress = Math.max(0, p.defuseProgress - dt * 2);
+      p.plantProgress = Math.max(0, p.plantProgress - dt * 2);
+    } else if (b.state === 'carried' && b.carrier === p) {
+      const site = this._siteAt(p.pos);
+      if (site && inp.use) p.plantProgress = Math.min(1, p.plantProgress + dt / ROUND.plant);
+      else p.plantProgress = Math.max(0, p.plantProgress - dt * 2);
+      p.defuseProgress = Math.max(0, p.defuseProgress - dt * 2);
+    } else {
+      p.plantProgress = Math.max(0, p.plantProgress - dt * 2);
+      p.defuseProgress = Math.max(0, p.defuseProgress - dt * 2);
+    }
+  }
+
+  /** Клиент: интерполяция чужого пауна между двумя последними снапшотами. */
+  _clientInterp(p, dt) {
+    const cur = this._interp;
+    if (!cur) return;
+    const i = this.pawns.indexOf(p);
+    const st = cur[i];
+    let px, py, pz, yaw, pitch;
+    if (st) {
+      const k = Math.min(1, dt * 12);
+      const nx = p.pos.x + (st.b[0] - p.pos.x) * k;
+      const ny = p.pos.y + (st.b[1] - p.pos.y) * k;
+      const nz = p.pos.z + (st.b[2] - p.pos.z) * k;
+      let dy = st.b[3] - p.input.yaw;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      p.input.yaw += dy * Math.min(1, dt * 14);
+      p.input.pitch += ((st.b[4] || 0) - p.input.pitch) * k;
+      px = nx; py = ny; pz = nz;
+    } else {
+      px = p.pos.x; py = p.pos.y; pz = p.pos.z;
+    }
+    // движение/коллизии для анимации ног: сдвигаем vel по факту
+    if (dt > 0) {
+      p.f.vel.x = (px - p.pos.x) / dt;
+      p.f.vel.z = (pz - p.pos.z) / dt;
+    }
+    p.pos.set(px, py, pz);
+    p.f.yaw = p.input.yaw;
+    p.f.pitch = p.input.pitch;
+    const wantCrouch = p.input.crouch ? 1 : 0;
+    p.f.crouch += (wantCrouch - p.f.crouch) * Math.min(1, dt * 10);
+    p.f.syncVisual(dt);
   }
 
   // ---------------------------------------------------------------- движение
@@ -1184,6 +1755,9 @@ export class Game {
     const lim = MAP_HALF - 1;
     f.pos.x = clamp(f.pos.x, -lim, lim);
     f.pos.z = clamp(f.pos.z, -lim, lim);
+    // pawn.pos — авторитетная позиция для логики/снапшотов; без этой синхронизации
+    // у клиента предсказание двигало только f.pos, а pawn.pos оставался на спавне
+    p.pos.set(f.pos.x, f.pos.y, f.pos.z);
   }
 
   _footstepSound() {
@@ -1282,8 +1856,9 @@ export class Game {
       this.effects.muzzleFlash(muzzle, dir, w.slot === 'primary' ? 1.2 : 0.8);
       // вспышка выстрела на экране (от первого лица) — без неё стрельба «немая»
       this.onEvent({ type: 'shot', kick: w.kick || 1, slot: w.slot });
-    } else if (this._hearable(eye)) {
+    } else if (this._hearable(eye) && !(this.match && this.match.online && p.remote)) {
       // громкость падает с расстоянием, ослабление сквозь стену
+      // (удалённым людям звук рассылают клиентам через fxShot, а не хост)
       const d = eye.distanceTo(this.player.eye);
       let vol = Math.max(0.12, 1 - d / 40);
       if (!this.map.grid.lineOfSight(eye.x, eye.z, this.player.pos.x, this.player.pos.z)) vol *= 0.45;
@@ -1299,6 +1874,9 @@ export class Game {
     this.effects.tracer(muzzle, this._tmpA, 0.05);
 
     let hitAny = false, headHit = false;
+    let fxEnd = null;
+    const isHost = !!(this.net && this.net.role === 'host');
+    const online = !!(this.match && this.match.online);
     for (let i = 0; i < pellets; i++) {
       const d = this._tmpDir.copy(dir);
       this._tmpB.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(spread);
@@ -1307,8 +1885,24 @@ export class Game {
       // падение урона по дистанции считается отдельно в _castShot через w.range
       const res = this._castShot(p, eye, d, 220);
       if (res.hit) { hitAny = true; if (res.head) headHit = true; }
-      this.effects.tracer(muzzle, res.point, 0.055, 0.9);
+      if (!fxEnd) fxEnd = res.point.clone(); else fxEnd.copy(res.point);
+      if (!isHost) this.effects.tracer(muzzle, res.point, 0.055, 0.9);
     }
+    // онлайн-хост: рассылаем выстрел клиентам (свой выстрел и выстрелы удалённых
+    // людей), чтобы у всех были вспышка, трассер и звук
+    if (isHost && fxEnd) {
+      const idx = this.pawns.indexOf(p);
+      if (idx >= 0) {
+        this.net.hostEvent({
+          type: 'fxShot', p: idx, w: p.weaponKey, sl: w.slot,
+          mx: +muzzle.x.toFixed(2), my: +muzzle.y.toFixed(2), mz: +muzzle.z.toFixed(2),
+          dx: +dir.x.toFixed(3), dy: +dir.y.toFixed(3), dz: +dir.z.toFixed(3),
+          hx: +fxEnd.x.toFixed(2), hy: +fxEnd.y.toFixed(2), hz: +fxEnd.z.toFixed(2),
+        });
+      }
+    }
+    // на хосте в онлайне вспышку/звук «сейчас» делаем только для своего игрока;
+    // для удалённых людей звук и вспышку получают клиенты из fxShot
     if (p === this.player) {
       // отдача: первые выстрелы вверх, дальше вверх-влево/вправо (как паттерн CS)
       p._burst = (p._burst || 0) + 1;
@@ -1503,6 +2097,9 @@ export class Game {
     target.f.hp -= d;
     target.f.hitFlash = 0.16;
     target.lastDamageFrom = attacker;
+    const online = !!(this.match && this.match.online);
+    const net = this.net;
+    const isHost = !!(net && net.role === 'host');
     if (target === this.player) {
       this.cameraShake = Math.min(1.2, (this.cameraShake || 0) + 0.45);
       this._hurtFlash = Math.min(1.4, (this._hurtFlash || 0) + 0.55);
@@ -1512,9 +2109,19 @@ export class Game {
         px: target.pos.x, pz: target.pos.z, yaw: target.input.yaw });
     } else if (attacker === this.player) {
       this.onEvent({ type: 'damage', name: target.name, hp: Math.max(0, Math.round(target.f.hp)), head, zone, dmg: Math.round(d) });
+      if (online && isHost && target.remote && net) {
+        // клиенту-жертве — уведомление об уроне для его HUD
+        net.sendTo(target.netId, { type: 'hurt', hp: Math.max(0, Math.round(target.f.hp)), dmg: Math.round(d), from: attacker.name, head, zone,
+          ax: attacker.pos.x, az: attacker.pos.z, px: target.pos.x, pz: target.pos.z, yaw: target.input.yaw });
+      }
     }
     // бот чувствует урон
     if (target.isBot && target.controller && attacker) target.controller.onDamaged(attacker);
+    // онлайн-хост: удалённому стрелку — хитмаркер/цифра урона
+    if (online && isHost && attacker && attacker.remote && attacker !== target && net) {
+      net.sendTo(attacker.netId, { type: head ? 'hitmarkHead' : 'hitmark' });
+      net.sendTo(attacker.netId, { type: 'damage', name: target.name, hp: Math.max(0, Math.round(target.f.hp)), head, zone, dmg: Math.round(d) });
+    }
 
     if (target.f.hp <= 0) {
       target.f.hp = 0;
@@ -1536,6 +2143,10 @@ export class Game {
     // deaths++ делает FighterPawn.die() — здесь не дублируем
     // общий киллфид: видят все убийства, не только свои
     const wAll = WEAPONS[weaponKey];
+    const online = !!(this.match && this.match.online);
+    const isHost = !!(this.net && this.net.role === 'host');
+    const wName = wAll ? wAll.name : weaponKey;
+    const reward = wAll && wAll.killReward != null ? wAll.killReward : 300;
     this.onEvent({
       type: 'killAny',
       killer: attacker ? attacker.name : 'мир',
@@ -1545,11 +2156,25 @@ export class Game {
       killerIsPlayer: attacker === this.player,
       victimIsPlayer: target === this.player,
     });
+    if (online && isHost && this.net) {
+      // клиентам — персональные награды: убийце «kill»+деньги, жертве «death»
+      for (const p of [attacker, target]) {
+        if (p && p.remote && p.netId) {
+          if (p === attacker) {
+            this.net.sendTo(p.netId, { type: 'kill', name: target.name, weapon: wName, head, reward });
+          } else if (p === target) {
+            this.net.sendTo(p.netId, { type: 'death', killer: attacker ? attacker.name : 'мир' });
+          }
+        }
+      }
+    }
+    if (attacker && attacker !== this.player && attacker.remote) {
+      // удалённый убийца: деньги всё равно начисляем его пауну
+      attacker.money = clamp(attacker.money + reward, 0, 16000);
+    }
     if (attacker === this.player) {
       this.audio.splat();
-      const w = WEAPONS[weaponKey];
-      this.onEvent({ type: 'kill', name: target.name, weapon: w ? w.name : weaponKey, head });
-      const reward = w && w.killReward != null ? w.killReward : 300;
+      this.onEvent({ type: 'kill', name: target.name, weapon: wName, head });
       this.player.money = clamp(this.player.money + reward, 0, 16000);
     } else if (target === this.player) {
       this.audio.death();
@@ -1694,11 +2319,6 @@ export class Game {
     if (b.state === 'carried') {
       if (b.carrier && b.carrier.alive) {
         b.pos.copy(b.carrier.pos);
-        if (b.carrier === this.player) {
-          // подсказка о планте
-          const site = this._siteAt(this.player.pos);
-          this.onEvent({ type: 'bombCarrier', canPlant: !!site, site: site ? site.key : null });
-        }
       } else if (b.carrier) {
         b.state = 'dropped';
         b.pos.copy(b.carrier.pos);
@@ -1781,6 +2401,9 @@ export class Game {
   _bombExplode() {
     const b = this.bomb;
     b.state = 'exploded';
+    if (this.match && this.match.online && this.net && this.net.role === 'host') {
+      this.net.hostEvent({ type: 'fxBoom', x: +b.pos.x.toFixed(2), z: +b.pos.z.toFixed(2) });
+    }
     this.effects.explosion(b.pos.clone(), 18);
     this.audio.boom();
     for (const p of this.pawns) {
@@ -1793,6 +2416,15 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- гранаты
+  _fxNade(kind, pos, r, dur) {
+    const key = kind === 'he' ? 'he' : kind === 'flash' ? 'flash' : kind === 'smoke' ? 'smoke' : 'molotov';
+    if (this._detFxSuppress) return;
+    if (key === 'he') { this.effects.explosion(pos, r || 6); this.audio.boom(); }
+    else if (key === 'flash') { this.effects.flash(pos); this.audio.boom(); }
+    else if (key === 'smoke') { this.effects.smokeBlob(pos, r || 4, dur || 18); this.audio.goo(); }
+    else if (key === 'molotov') { this.effects.fireBlob(pos, r || 3.8, dur || 7); this.audio.boom(); }
+  }
+
   _updateProjectiles(dt) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const g = this.projectiles[i];
@@ -1837,6 +2469,10 @@ export class Game {
     vel.y += 2.2;
     this._spawnGrenade(key, start, vel, p);
     if (p === this.player) this.audio.launch();
+    if (this.match && this.match.online && this.net && this.net.role === 'host' && p !== this.player) {
+      // клиенты уже летят своей гранатой? нет — граната авторитетна на хосте;
+      // рисуем её локально у себя и всё, у клиентов она появится из fxNade на взрыве
+    }
   }
 
   _spawnGrenade(key, pos, vel, owner) {
@@ -1865,6 +2501,10 @@ export class Game {
 
   _detonate(g) {
     const c = g.cfg;
+    // онлайн-хост: рассылаем взрыв гранаты клиентам (эффекты/звук на всех)
+    if (this.match && this.match.online && this.net && this.net.role === 'host') {
+      this.net.hostEvent({ type: 'fxNade', k: c.type, x: +g.pos.x.toFixed(2), y: +g.pos.y.toFixed(2), z: +g.pos.z.toFixed(2), r: c.radius, dur: c.duration || 0 });
+    }
     if (c.type === 'he') {
       this.effects.explosion(g.pos, c.radius);
       this.audio.boom();
@@ -2087,6 +2727,8 @@ export class Game {
       helmet: p ? p.f.helmet : false,
       weapon: p ? p.weaponKey : 'knife',
       weaponName: p ? p.weapon.name : '',
+      // клиент: ствол из инвентаря хоста (p.primary у клиента приходит из снапшота)
+      myPrimary: p ? (p._remotePrimary || p.primary || null) : null,
       ammo: p ? (p.weapon.mag ? (p.f.ammo[p.weaponKey] || 0) : Infinity) : 0,
       reserve: p ? (p.weapon.mag ? (p.f.ammo[p.weaponKey + ':reserve'] || 0) : 0) : 0,
       reloading: p ? p.reloading > 0 : false,
@@ -2106,7 +2748,7 @@ export class Game {
       kills: p ? p.f.kills : 0,
       deaths: p ? p.f.deaths : 0,
       hasBomb: p ? p.f.hasBomb : false,
-      canPlant: p ? !!this._siteAt(p.pos) && this.bomb.state === 'carried' && this.bomb.carrier === p : false,
+      canPlant: p ? !!this._siteAt(p.pos) && this.bomb.state === 'carried' && (this.bomb.carrier === p || p.f.hasBomb) : false,
       plantProgress: p ? p.plantProgress : 0,
       defuseProgress: p ? p.defuseProgress : 0,
       aliveT: this.pawns.filter((x) => x.team === 't' && x.alive).length,
