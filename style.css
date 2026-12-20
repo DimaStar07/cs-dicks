@@ -130,7 +130,7 @@ html, body {
 .side-dot.ct { background: var(--ct); box-shadow: 0 0 10px rgba(90,168,238,.6); }
 
 .diff-row { display: flex; gap: 6px; flex-wrap: wrap; }
-.diff, .size {
+.diff, .size, .qual {
   flex: 1 1 auto;
   min-width: 66px;
   background: #101418; color: var(--txt);
@@ -138,8 +138,9 @@ html, body {
   padding: 8px 6px; font-size: 10.5px; letter-spacing: 1.2px;
   cursor: pointer; font-family: inherit; font-weight: 700;
 }
-.diff:hover, .size:hover { border-color: rgba(232,193,74,.45); }
-.diff.sel, .size.sel { background: var(--t); color: #14110a; border-color: var(--t); }
+.qual { min-width: 54px; padding: 7px 4px; font-size: 10px; }
+.diff:hover, .size:hover, .qual:hover { border-color: rgba(232,193,74,.45); }
+.diff.sel, .size.sel, .qual.sel { background: var(--t); color: #14110a; border-color: var(--t); }
 
 .slider-row {
   display: grid; grid-template-columns: 1fr 108px 38px;

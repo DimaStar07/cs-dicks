@@ -8,7 +8,8 @@ const $ = (id) => document.getElementById(id);
 const viewport = $('viewport');
 
 const game = new Game(viewport, {
-  quality: window.innerWidth < 900 ? 'low' : 'high',
+  // авто-подбор по GPU/памяти/экрану; ниже можно переключить вручную (opt-low → сегмент «ГРАФИКА»)
+  quality: 'high',
   onEvent: handleEvent,
   onState: handleState,
 });
@@ -80,12 +81,24 @@ $('opt-fps').addEventListener('change', (e) => {
   game.settings.showFps = e.target.checked;
   $('fps').classList.toggle('off', !e.target.checked);
 });
-$('opt-low').addEventListener('change', (e) => {
-  game.quality = e.target.checked ? 'low' : 'high';
-  game.renderer.shadowMap.enabled = !e.target.checked;
-  game.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, e.target.checked ? 1 : 1.6));
-  game.renderer.shadowMap.needsUpdate = true;
+// выбор уровня графики (сегмент на титуле) + авто-подбор по GPU
+function selectQuality(q, persist = true) {
+  game.applyQuality(q === 'auto' ? Game.autoQuality(game.renderer) : q);
+  // ручной выбор сбрасывает счётчик авто-деградации
+  game._autoQuality = 0;
+  document.querySelectorAll('.qual').forEach((b) => {
+    b.classList.toggle('sel', b.dataset.qual === q);
+  });
+  if (persist) { try { localStorage.setItem('csd-quality', q); } catch {} }
+}
+document.querySelectorAll('.qual').forEach((b) => {
+  b.addEventListener('click', () => selectQuality(b.dataset.qual));
 });
+{
+  let saved = null;
+  try { saved = localStorage.getItem('csd-quality'); } catch {}
+  selectQuality(saved || 'auto', false);
+}
 
 $('btn-play').addEventListener('click', () => startGame());
 $('btn-online').addEventListener('click', () => {

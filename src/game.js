@@ -315,7 +315,7 @@ export class Game {
       }, false);
     }
     this.contextLost = false;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.quality === 'low' ? 1 : 1.5));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.quality === 'high' ? 1.5 : 1));
     this.renderer.shadowMap.enabled = this.quality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -400,7 +400,7 @@ export class Game {
     );
     const rt = new THREE.WebGLRenderTarget(size.x, size.y, {
       type: THREE.HalfFloatType,
-      samples: this.quality === 'low' ? 0 : 4,
+      samples: this.quality === 'high' ? 4 : (this.quality === 'low' ? 0 : 2),
     });
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
@@ -416,7 +416,7 @@ export class Game {
     this.composer.addPass(this.viewRenderPass);
 
     this.bloomPass = new UnrealBloomPass(size, 0.34, 0.55, 0.82);
-    this.bloomPass.enabled = this.quality !== 'low';
+    this.bloomPass.enabled = this.quality === 'high';
     this.composer.addPass(this.bloomPass);
 
     this.composer.addPass(new OutputPass());
@@ -1371,8 +1371,60 @@ export class Game {
     this._autoTune(dt);
   }
 
+  /** Уровни графики: low / medium / high. Применяется на лету. */
+  applyQuality(q) {
+    if (q !== 'low' && q !== 'medium' && q !== 'high') q = 'high';
+    const prev = this.quality;
+    this.quality = q;
+    const pr = q === 'high' ? Math.min(devicePixelRatio || 1, 1.5) : 1;
+    this.renderer.setPixelRatio(pr);
+    this.renderer.shadowMap.enabled = q !== 'low';
+    if (this.map && this.map.sun) {
+      this.map.sun.castShadow = q !== 'low';
+      if (this.map.sun.shadow) this.map.sun.shadow.needsUpdate = true;
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    if (this.bloomPass) this.bloomPass.enabled = q === 'high';
+    if (this.fxaaPass) this.fxaaPass.enabled = q !== 'low';
+    if (q === 'low') {
+      // низкая: без 4x MSAA буфера и без цветокоррекции (зерно/виньетка — шейдер на весь экран)
+      if (this.gradePass) this.gradePass.enabled = false;
+    } else if (this.gradePass) {
+      this.gradePass.enabled = true;
+    }
+    // смена теней/проходов требует пересборки материалов
+    if (prev !== q) {
+      this.scene.traverse((o) => { if (o.material && o.material.needsUpdate !== undefined) o.material.needsUpdate = true; });
+      if (this.viewScene) this.viewScene.traverse((o) => { if (o.material && o.material.needsUpdate !== undefined) o.material.needsUpdate = true; });
+    }
+    this._resize();
+    this._lowFpsTime = 0;
+  }
+
+  /** Авто-подбор уровня графики по GPU: renderer.info + deviceMemory + экран. */
+  static autoQuality(renderer) {
+    try {
+      const gl = renderer && renderer.getContext && renderer.getContext();
+      let name = '';
+      if (gl) {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        if (ext) name = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+      }
+      const low = /swiftshader|llvmpipe|software|microsoft basic|intel.*(hd graphics [2-5]|gma)/i.test(name);
+      const slow = (navigator.deviceMemory && navigator.deviceMemory <= 2) ||
+        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2);
+      const small = Math.min(window.innerWidth, window.innerHeight) < 600;
+      if (low || small) return 'low';
+      if (slow) return 'medium';
+      // дискретные/современные встроенные — high
+      return 'high';
+    } catch { return 'high'; }
+  }
+
   _autoTune(dt) {
-    if (this.mode !== 'playing' || this._autoQuality >= 2) return;
+    // авто-деградация: high → medium → low при FPS < 45 дольше 1.5 с
+    if (this.mode !== 'playing' || this.quality === 'low') return;
+    if (this._autoQuality >= 2) return;
     if (this.fpsAvg < 45) {
       this._lowFpsTime += dt;
     } else {
@@ -1381,17 +1433,12 @@ export class Game {
     if (this._lowFpsTime > 1.5) {
       this._lowFpsTime = 0;
       this._autoQuality++;
-      if (this._autoQuality === 1) {
-        // шаг 1: снижаем разрешение и отключаем bloom (самое дорогое)
-        this.renderer.setPixelRatio(1);
-        this._resize();
-        if (this.bloomPass) this.bloomPass.enabled = false;
-      } else if (this._autoQuality === 2) {
-        // шаг 2: выключаем тени и FXAA
-        this.renderer.shadowMap.enabled = false;
-        if (this.map && this.map.sun) this.map.sun.castShadow = false;
-        if (this.fxaaPass) this.fxaaPass.enabled = false;
-        this.scene.traverse((o) => { if (o.material && o.material.needsUpdate !== undefined) o.material.needsUpdate = true; });
+      // запоминаем предыдущий уровень (applyQuality сам сбрасывает _lowFpsTime)
+      const prevQ = this.quality;
+      if (prevQ === 'high') {
+        this.applyQuality('medium');
+      } else if (prevQ === 'medium') {
+        this.applyQuality('low');
       }
     }
   }
