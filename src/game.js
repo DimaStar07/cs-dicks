@@ -1808,6 +1808,10 @@ export class Game {
         p.scoped = p.scoped > 0 ? 0 : 1;
       }
       p._altPrev = p.input.alt;
+    } else if (p.isBot) {
+      // боты со снайперкой всегда смотрят в прицел — иначе разброс ×4 и
+      // их выстрелы улетают мимо (в _firePawn без прицела spread множится на 1)
+      p.scoped = p.weapon.scope ? 1 : 0;
     } else if (!p.remote) p.scoped = 0; // у удалённого прицел приходит из ввода клиента
 
     if (!p.input.fire || p.switchCd > 0 || p.grenadePending) return;
