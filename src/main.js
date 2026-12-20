@@ -247,6 +247,10 @@ function handleKey(code) {
   if (code === 'Digit3') p.selectSlot(3);
   if (code === 'Digit4') p.selectSlot(4);
   if (code === 'Digit5') p.selectSlot(5);
+  if (code === 'Digit6') p.selectSlot(6);
+  if (code === 'Digit7') p.selectSlot(7);
+  if (code === 'Digit8') p.selectSlot(8);
+  if (code === 'Digit9') p.selectSlot(9);
   if (code === 'KeyG') {
     const keys = Object.keys(p.grenades).filter((k) => p.grenades[k] > 0);
     if (keys.length) { game.input.pendingGrenade = keys[0]; }

@@ -202,6 +202,12 @@ export const WEAPONS = {
     price: 400, damage: 0, radius: 3.5, fuse: 0, speed: 26, gravity: 14,
     duration: 12, dps: 18, team: 'both', maxCarry: 1,
   },
+  // дека: не взрывается и не бьёт — 15 с «стреляет» фейками и отвлекает ботов
+  decoy: {
+    key: 'decoy', slot: 'grenade', name: 'ДЕКОЙ', short: 'DECOY',
+    price: 50, damage: 0, radius: 0, fuse: 1.5, speed: 24, gravity: 14,
+    duration: 15, team: 'both', maxCarry: 1,
+  },
 };
 
 export const SHOP = {
@@ -211,7 +217,7 @@ export const SHOP = {
   snipers: ['ssg08', 'awp', 'g3sg1', 'scar20'],
   heavy: ['nova', 'xm1014', 'mag7', 'sawedoff', 'negev', 'm249'],
   gear: ['armor', 'armorhelmet', 'defuser'],
-  grenades: ['he', 'flash', 'smoke', 'molotov'],
+  grenades: ['he', 'flash', 'smoke', 'molotov', 'decoy'],
 };
 
 export const GEAR = {
@@ -293,7 +299,7 @@ function buildGunModel(key, forView) {
     return g;
   }
   if (W.slot === 'grenade') {
-    const col = key === 'flash' ? 0x9aa4ae : key === 'smoke' ? 0x55605a : key === 'molotov' ? 0x9a4a22 : 0x4a5a3a;
+    const col = key === 'flash' ? 0x9aa4ae : key === 'smoke' ? 0x55605a : key === 'molotov' ? 0x9a4a22 : key === 'decoy' ? 0xb9a23a : 0x4a5a3a;
     const skin = skinMat(col);
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), skin);
     body.scale.set(1, 1.25, 1);

@@ -1396,13 +1396,29 @@ export class Net {
 
   _fxShot(e) {
     const g = this.game;
-    const p = g.pawns[e.p];
-    if (!p) return;
+    const p = e.p >= 0 ? g.pawns[e.p] : null;
+    if (e.p >= 0 && !p) return;
     const muzzle = new THREE.Vector3(e.mx, e.my, e.mz);
     const dir = new THREE.Vector3(e.dx, e.dy, e.dz);
     g.effects.muzzleFlash(muzzle, dir, e.sl === 'primary' ? 1.2 : 0.8);
     g.effects.tracer(muzzle, new THREE.Vector3(e.hx, e.hy, e.hz), 0.055, 0.9);
     const me = g.player;
+    if (!p) {
+      // дека: фейковый выстрел без стрелка — вспышка, трассер и звук для всех
+      if (me && g.map) {
+        const d = muzzle.distanceTo(me.eye);
+        if (d < 40) {
+          let vol = Math.max(0.12, 1 - d / 40);
+          if (!g.map.grid.lineOfSight(muzzle.x, muzzle.z, me.pos.x, me.pos.z)) vol *= 0.45;
+          const pyaw = me.input.yaw;
+          const rx = Math.cos(pyaw), rz = -Math.sin(pyaw);
+          const dx = muzzle.x - me.pos.x, dz = muzzle.z - me.pos.z;
+          const pan = Math.max(-0.8, Math.min(0.8, (dx * rx + dz * rz) / (Math.hypot(dx, dz) + 0.001)));
+          g.audio.seed(vol * 0.85, WEAPONS[e.w] || WEAPONS.ak47, pan);
+        }
+      }
+      return;
+    }
     if (p === me) {
       // Свой выстрел, посчитанный хостом: у клиента сам он не стреляет, поэтому
       // звук, вспышку на экране, отдачу и разброс предсказываем здесь — иначе
@@ -1443,6 +1459,7 @@ export class Net {
     else if (e.k === 'flash') { g.effects.flash(pos); g.audio.boom(); }
     else if (e.k === 'smoke') { g.effects.smokeBlob(pos, e.r || 4, e.dur || 18); g.audio.goo(); }
     else if (e.k === 'molotov') { g.effects.fireBlob(pos, e.r || 3.8, e.dur || 7); g.audio.boom(); }
+    else if (e.k === 'decoy') { g.effects.dust(pos, 3, 1); g.audio.launch(); }
   }
 
   // ------------------------------------------------------------- tick

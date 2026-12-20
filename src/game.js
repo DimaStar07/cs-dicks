@@ -341,6 +341,7 @@ export class Game {
     this.tracers = [];
     this.sparks = [];
     this.smokes = [];
+    this.decoys = [];        // активные декои: { pos, t, dur, next, w, dead }
     this.decals = [];
     this.damageTexts = [];
 
@@ -659,6 +660,7 @@ export class Game {
     this.tracers.length = 0;
     this.effects.clear();
     this.smokes.length = 0;
+    this.decoys.length = 0;
     // декали: мало того, что чистим массив — убираем меши из сцены, иначе
     // на каждой новой карте остаётся до 60 «мусорных» кругов (утечка)
     for (const d of this.decals) {
@@ -843,6 +845,7 @@ export class Game {
         this.projectiles.length = 0;
         this.effects.clear();
         this.smokes.length = 0;
+        this.decoys.length = 0;
         if (this.pickupQueue) {
           for (const it of this.pickupQueue) { if (it.mesh) { this.scene.remove(it.mesh); this._disposeObjGroup(it.mesh); } }
           this.pickupQueue.length = 0;
@@ -1277,6 +1280,7 @@ export class Game {
     this.projectiles.length = 0;
     this.effects.clear();
     this.smokes.length = 0;
+    this.decoys.length = 0;
     // выпавшее за прошлый раунд оружие убираем вместе с мешами
     if (this.pickupQueue) {
       for (const it of this.pickupQueue) {
@@ -1476,6 +1480,7 @@ export class Game {
     for (const p of this.pawns) if (p.alive) this._updatePawnWeapon(p, dt);
 
     this._updateProjectiles(dt);
+    this._updateDecoys(dt);
     this.effects.update(dt);
     this._updateTimers(dt);
 
@@ -2535,12 +2540,13 @@ export class Game {
 
   // ---------------------------------------------------------------- гранаты
   _fxNade(kind, pos, r, dur) {
-    const key = kind === 'he' ? 'he' : kind === 'flash' ? 'flash' : kind === 'smoke' ? 'smoke' : 'molotov';
+    const key = kind === 'he' ? 'he' : kind === 'flash' ? 'flash' : kind === 'smoke' ? 'smoke' : kind === 'decoy' ? 'decoy' : 'molotov';
     if (this._detFxSuppress) return;
     if (key === 'he') { this.effects.explosion(pos, r || 6); this.audio.boom(); }
     else if (key === 'flash') { this.effects.flash(pos); this.audio.boom(); }
     else if (key === 'smoke') { this.effects.smokeBlob(pos, r || 4, dur || 18); this.audio.goo(); }
     else if (key === 'molotov') { this.effects.fireBlob(pos, r || 3.8, dur || 7); this.audio.boom(); }
+    else if (key === 'decoy') { this.effects.dust(pos, 3, 1); this.audio.launch(); }
   }
 
   _updateProjectiles(dt) {
@@ -2597,17 +2603,25 @@ export class Game {
   _spawnGrenade(key, pos, vel, owner) {
     const w = WEAPONS[key] || {};
     const cfg = {
-      type: key === 'he' ? 'he' : key === 'flash' ? 'flash' : key === 'smoke' ? 'smoke' : 'molotov',
+      type: key === 'he' ? 'he' : key === 'flash' ? 'flash' : key === 'smoke' ? 'smoke' : key === 'decoy' ? 'decoy' : 'molotov',
       radius: w.radius || 6, damage: w.damage || 0, dps: w.dps || 0,
       fuse: key === 'molotov' ? 0.75 : (w.fuse || 1.6),
       gravity: 14, duration: w.duration || 0, blindTime: w.blindTime || 0,
     };
+    if (key === 'decoy') {
+      // дека «стреляет» тем стволом, что был в руках при броске (как в CS2)
+      const wk = owner && owner.weaponKey;
+      cfg.shotW = (wk && wk !== 'knife' && WEAPONS[wk] && WEAPONS[wk].slot !== 'grenade')
+        ? wk : ((owner && owner.primary) || (owner && owner.secondary) || 'ak47');
+    }
     let mesh = null;
     if (key === 'smoke' || key === 'molotov') {
       mesh = new THREE.Mesh(
         new THREE.CylinderGeometry(0.06, 0.07, 0.17, 10),
         new THREE.MeshStandardMaterial({ color: key === 'smoke' ? 0x5a6a58 : 0x8a3a1c, roughness: 0.8 }),
       );
+    } else if (key === 'decoy') {
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.17, 10), new THREE.MeshStandardMaterial({ color: 0xb9a23a, roughness: 0.7 }));
     } else if (key === 'flash') {
       mesh = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshStandardMaterial({ color: 0xd8d6b0, roughness: 0.4 }));
     } else {
@@ -2658,11 +2672,64 @@ export class Game {
       this.effects.fireBlob(g.pos, c.radius, c.duration);
       this.audio.boom();
       this._addFire(g.pos, c.radius, c.duration, c.dps, g.owner);
+    } else if (c.type === 'decoy') {
+      this._addDecoy(g.pos, c.duration || 15, c.shotW);
     }
   }
 
   _addFire(pos, radius, duration, dps, owner) {
     this.smokes.push({ type: 'fire', pos: pos.clone(), r: radius, t: 0, dur: duration, dps, owner });
+  }
+
+  // Деко: лежит на земле 15 с и «стреляет» фейками (вспышка + звук выстрела),
+  // боты слышат это как настоящую стрельбу и идут проверять позицию.
+  // Не наносит урона; сетевые клиенты получают фейки через fxShot (в _updateDecoys).
+  _addDecoy(pos, duration, shotW) {
+    const p = pos.clone();
+    p.y = Math.max(0.1, Math.min(p.y, 0.5));
+    const w = (WEAPONS[shotW] && WEAPONS[shotW].slot !== 'grenade' && WEAPONS[shotW].slot !== 'knife') ? WEAPONS[shotW] : WEAPONS.ak47;
+    this.decoys.push({ pos: p, t: 0, dur: duration || 15, next: 0.35, w });
+  }
+
+  _updateDecoys(dt) {
+    if (!this.decoys.length) return;
+    for (let i = this.decoys.length - 1; i >= 0; i--) {
+      const d = this.decoys[i];
+      d.t += dt;
+      d.next -= dt;
+      if (d.next <= 0) {
+        d.next = rand(0.28, 0.85);
+        const dir = this._tmpDir.set(rand(-1, 1), rand(-0.1, 0.25), rand(-1, 1)).normalize();
+        const from = this._tmpA.copy(d.pos).setY(d.pos.y + 0.25);
+        const to = this._tmpB.copy(d.pos).addScaledVector(dir, 1.6);
+        this.effects.muzzleFlash(from, dir, 0.9);
+        if (!this.netClient) this.effects.tracer(from, to, 0.05, 0.8);
+        // шум для ботов: тот же lastShotT, что и у настоящего выстрела — но
+        // без урона; боты сами проверят точку (см. bots.js _decoyHear)
+        this.lastShotT = this.time;
+        const me = this.player;
+        if (me && !this.netClient) {
+          const dist = from.distanceTo(me.eye);
+          if (dist < 34) {
+            const vol = Math.max(0.12, 1 - dist / 40) * 0.85;
+            this.audio.seed(vol, d.w || WEAPONS.ak47);
+          }
+        }
+        // онлайн-хост: пусть клиенты видят/слышат фейковый «выстрел» дека
+        if (this.match && this.match.online && this.net && this.net.role === 'host') {
+          this.net.hostEvent({
+            type: 'fxShot', p: -1, w: d.w ? d.w.key : 'ak47', sl: 'primary',
+            mx: +from.x.toFixed(2), my: +from.y.toFixed(2), mz: +from.z.toFixed(2),
+            dx: +dir.x.toFixed(3), dy: +dir.y.toFixed(3), dz: +dir.z.toFixed(3),
+            hx: +to.x.toFixed(2), hy: +to.y.toFixed(2), hz: +to.z.toFixed(2),
+          });
+        }
+      }
+      if (d.t >= d.dur) {
+        this.effects.dust(d.pos, 4, 1.2);
+        this.decoys.splice(i, 1);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- камера

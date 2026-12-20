@@ -137,6 +137,10 @@ export class BotAI {
     this._ignore = null;
     this._fightTarget = null;
     this._fightT = 0;
+    // дека: куда идти проверять услышанные «выстрелы»
+    this._decoyPos = null;
+    this._decoyT = 0;
+    this._decoyNextT = 0;
   }
 
   onRoundStart() {
@@ -202,6 +206,9 @@ export class BotAI {
     // уклонение от огня/молотова
     this._avoidHazards(dt);
 
+    // дека: бот услышал фейковые выстрелы — идёт проверять позицию (но не во время закупки)
+    this._hearDecoy(m.phase, dt);
+
     // цель
     this._acquireTarget(dt);
 
@@ -227,6 +234,28 @@ export class BotAI {
     }
 
     this._applyInput(dt);
+  }
+
+  /** Деко: если рядом «стреляет» приманка — запоминаем точку и идём туда проверять. */
+  _hearDecoy(phase, dt) {
+    const g = this.game;
+    const p = this.p;
+    if (phase === 'buy' || phase === 'end') return;
+    if (this._decoyT && g.time > this._decoyT) this._decoyPos = null;
+    const list = g.decoys || [];
+    if (!list.length) return;
+    for (const d of list) {
+      const dist = dist2d(p.pos, d.pos);
+      // слышно в радиусе ~22 м; раз в секунду «подтверждаем» интерес
+      if (dist < 22 && g.time > (this._decoyNextT || 0)) {
+        this._decoyNextT = g.time + 1.0;
+        // не перебиваем бой и закладку/разминирование
+        if (!this.target && !this._bombPriority()) {
+          this._decoyPos = { x: d.pos.x, z: d.pos.z };
+          this._decoyT = g.time + 2.2;
+        }
+      }
+    }
   }
 
   _bombPriority() {
@@ -303,6 +332,7 @@ export class BotAI {
     if (budget >= 450 && Math.random() < 0.5) { p.money -= 200; p.giveWeapon('flash'); budget -= 200; }
     if (budget >= 400 && Math.random() < 0.25) { p.money -= 300; p.giveWeapon('smoke'); budget -= 300; }
     if (budget >= 350 && Math.random() < 0.15) { p.money -= 400; p.giveWeapon('molotov'); budget -= 400; }
+    if (budget >= 80 && Math.random() < 0.2) { p.money -= 50; p.giveWeapon('decoy'); budget -= 50; }
 
     // сапёр для CT
     if (!T && budget >= 400 && Math.random() < 0.5) {
@@ -335,6 +365,18 @@ export class BotAI {
     const b = g.bomb;
     const m = g.match;
     if (!this.plan) this.onRoundStart();
+
+    // дека: услышал фейковые выстрелы — идём к приманке и оглядываемся
+    if (this._decoyPos && this._decoyT && g.time < this._decoyT && !(p.team === 't' && p.f.hasBomb) &&
+        !(p.team === 'ct' && b.state === 'planted')) {
+      const dd = dist2d(p.pos, this._decoyPos);
+      if (dd > 2.2) this._followPathTo(this._decoyPos, dt, 1.6);
+      else {
+        p.input.forward = 0; p.input.right = 0;
+        this._scanAround(dt);
+      }
+      return;
+    }
 
     // террорист с бомбой
     if (p.team === 't' && p.f.hasBomb) {      const site = g._siteAt(p.pos);
@@ -737,6 +779,10 @@ export class BotAI {
     // граната, если враг за укрытием
     if (!canShoot && d < 22 && Math.random() < 0.004 && p.grenades.he) {
       g.throwGrenade(p, 'he');
+    }
+    // дека в перестрелке — отвлечь противника фейковыми выстрелами
+    if (d < 26 && Math.random() < 0.0015 && p.grenades.decoy) {
+      g.throwGrenade(p, 'decoy');
     }
     // при низком HP — отступаем/перезаряжаемся
     if (p.f.hp < 25 && d > 6 && Math.random() < 0.01) {
