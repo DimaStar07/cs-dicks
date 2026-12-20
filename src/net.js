@@ -611,10 +611,20 @@ export class Net {
         if (!m.id) return;
         const known = r.players.get(m.id);
         if (r.status !== 'lobby') {
-          if (known) {
+          // матч идёт: пускаем того, кто уже в комнате, или чей паун забрал бот
+          // после обрыва канала (вернулся по коду/ссылке) — паун вернётся в _reclaimPawn
+          const reclaimed = !known && this._reclaimPawn(m.id, m.name);
+          if (known || reclaimed) {
             // повторный join (например, после ротации сокета) — просто синхронизируем
             this._publishState();
-            const peer = this.peers.get(m.id) || this._ensurePeer(m.id);
+            let peer = this.peers.get(m.id);
+            if (peer && !peer.opened) {
+              // соединение умерло — пересоздаём, иначе оффер уйдёт в мёртвый pc
+              const dead = !peer.pc || ['failed', 'closed', 'disconnected'].includes(peer.pc.connectionState) ||
+                (peer.dc && (peer.dc.readyState === 'closed' || peer.dc.readyState === 'closing'));
+              if (dead) { this._closePeer(m.id); peer = null; }
+            }
+            if (!peer) peer = this._ensurePeer(m.id);
             if (peer && !peer.opened) this._sendOffer(peer);
             return;
           }
@@ -705,6 +715,7 @@ export class Net {
         );
         if (dead) { this._closePeer(m.id); peer = null; }
         if (!peer) peer = this._ensurePeer(m.id);
+        // если паун уже бот (обрыв > 10 с) — его вернёт _peerOpened, когда dc откроется
         if (peer && !peer.opened) this._sendOffer(peer);
         break;
       }
@@ -748,12 +759,47 @@ export class Net {
       this.game.takeoverBot(p);
       this.hostEvent({ type: 'left', name: p.name });
     }
-    // в ростере игрок теперь бот (иначе в рематче его паун воскреснет без ввода)
+    // в ростере игрок теперь бот (иначе в рематче его паун воскреснет без ввода);
+    // запоминаем, кто это был, — если клиент вернётся (канал восстановился или
+    // перезашёл по коду), вернём ему тот же паун вместо нового бота
     if (this._roster) {
       for (const r of this._roster) {
-        if (r.netId === id) { r.bot = true; r.netId = null; r.local = false; }
+        if (r.netId === id) {
+          r.bot = true; r.netId = null; r.local = false;
+          r._wasId = id; r._wasName = r.name;
+        }
       }
     }
+  }
+
+  /**
+   * Хост: живой клиент снова на связи (dc открылся после обрыва) — вернуть ему
+   * пауна, которого за время обрыва забрал бот. Без этого после >10 с обрыва
+   * клиент возвращался «в пустоту»: канал есть, а его пауна нет.
+   */
+  _reclaimPawn(id, name) {
+    if (this.role !== 'host' || !this._roster || !this.game || !this.game.match) return false;
+    if (this._pawnById(id)) return false;
+    // тот же id (канал восстановился) или тот же ник (перезашёл по коду/ссылке с новым id)
+    let r = this._roster.find((x) => x._wasId === id);
+    if (!r && name) r = this._roster.find((x) => !x.netId && x.bot && x.name === String(name).slice(0, 14));
+    if (!r) return false;
+    const g = this.game;
+    // паун ищем по имени из ростера: у него мог остаться старый netId или его уже
+    // пересоздал рематч (тогда паун — просто бот с тем же ником)
+    const p = g.pawns.find((x) => x.isBot && x !== g.player && x.name === r.name);
+    if (!p) return false;
+    if (p.controller) p.controller = null;
+    const bi = g.bots.indexOf(p);
+    if (bi >= 0) g.bots.splice(bi, 1);
+    p.remote = true;
+    p.isBot = false;
+    p.netId = id;
+    p._reclaimedFrom = id;
+    r.bot = false; r.netId = id; r.local = false;
+    delete r._wasId;
+    this.hostEvent({ type: 'join', name: p.name });
+    return true;
   }
 
   // ------------------------------------------------------------- WebRTC (хост)
@@ -766,6 +812,11 @@ export class Net {
     this.peers.set(id, peer);
     pc.onicecandidate = (e) => { /* non-trickle: ждём ICE и шлём целиком в SDP */ };
     pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') {
+        // ICE восстановился после временного disconnected — канал снова живой
+        if (peer.dc && peer.dc.readyState === 'open' && !peer.opened) this._peerOpened(peer);
+        return;
+      }
       if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
         if (peer.opened) {
           peer.opened = false;
@@ -829,6 +880,8 @@ export class Net {
     peer.opened = true;
     peer.everOpened = true;
     this._rtcT = performance.now();
+    // после обрыва канала пауна мог забрать бот — возвращаем его вернувшемуся клиенту
+    this._reclaimPawn(peer.id);
     // после установки канала сразу шлём снапшот (если матч идёт)
     if (this.room && this.room.status === 'playing' && this.inGame) this._sendSnapshotNow(peer.id);
   }
@@ -849,8 +902,15 @@ export class Net {
     const t = setTimeout(() => {
       const peer = this.peers.get(id);
       if (peer && peer.opened) return;
+      // transient disconnected: канал на самом деле жив — не забираем пауна
+      if (peer && peer.dc && peer.dc.readyState === 'open') { this._peerOpened(peer); return; }
       const p = this._pawnById(id);
-      if (p) this._peerLeft(id, p.name);
+      if (!p) return;
+      // паун переходит боту, но игрока из комнаты не выкидываем: вернётся по
+      // каналу или перезайдёт по коду — _reclaimPawn отдаст пауна обратно
+      this._peerLeft(id, p.name);
+      // при этом продолжаем присылать ему снапшоты (dc может открыться позже)
+      peer.opened = false;
     }, 10000);
     this._peerLostT.set(id, t);
   }
