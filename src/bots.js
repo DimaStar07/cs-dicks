@@ -384,7 +384,7 @@ export class BotAI {
         const rate = p.defuser ? 1 / ROUND.defuseKit : 1 / ROUND.defuse;
         p.defuseProgress += dt * rate;
         p.input.use = true;
-        if (p.defuseProgress >= 1) {
+        if (p.defuseProgress >= 1 && g.match.phase === 'live') {
           g.endRound('ct', 'defuse');
         }
         return;
