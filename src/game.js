@@ -1987,6 +1987,18 @@ export class Game {
         bestDist = hit.dist;
       }
     }
+    // дым: пуля гаснет на входе в облако (как в CS2) — иначе дым ничего не решает
+    if (this.effects.smokesFx && this.effects.smokesFx.length) {
+      const step = 0.75;
+      for (let t = 1.2; t < bestDist; t += step) {
+        const px = eye.x + dir.x * t, py = eye.y + dir.y * t, pz = eye.z + dir.z * t;
+        if (this._inSmoke(px, py, pz)) {
+          best = null;
+          bestDist = t;
+          break;
+        }
+      }
+    }
     const point = this._tmpPoint.copy(eye).addScaledVector(dir, Math.min(bestDist, range));
     if (best) {
       const w = src.weapon;
@@ -2009,6 +2021,21 @@ export class Game {
     this._shotResult.hit = !!best;
     this._shotResult.head = best ? best.head : false;
     return this._shotResult;
+  }
+
+  /** Точка внутри дымового облака (кроме огня)? Пули и обзор сквозь дым не проходят. */
+  _inSmoke(px, py, pz) {
+    const list = this.effects.smokesFx;
+    if (!list || !list.length) return false;
+    for (const s of list) {
+      if (s.fire || s.t < 0.4) continue;
+      const o = s.obj.position;
+      const dy = py - (o.y + 1.0);
+      const r = (s.radius || 4) * 0.9;
+      const dx = px - o.x, dz = pz - o.z;
+      if (dx * dx + dz * dz + dy * dy * 0.35 < r * r) return true;
+    }
+    return false;
   }
 
   _raySphere(eye, dir, pawn) {

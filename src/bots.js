@@ -590,7 +590,7 @@ export class BotAI {
 
   _smokeBetween(a, b) {
     const g = this.game;
-    for (const s of (this.game.smokesFx || [])) {
+    for (const s of (this.game.effects.smokesFx || [])) {
       if (s.fire) continue;
       const sm = s.obj.position;
       // лежит ли точка дыма близко к линии
