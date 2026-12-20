@@ -505,6 +505,78 @@ export function glowSprite(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,
   return t;
 }
 
+/** Тайлящаяся карта нормалей для воды: бегущая рябь (offset анимируется в map.update). */
+export function waterNormalTexture(size = 256) {
+  const h = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * Math.PI * 2, v = (y / size) * Math.PI * 2;
+      h[y * size + x] = 0.5 + 0.5 * (
+        Math.sin(u * 3 + Math.sin(v * 2) * 1.4) * 0.45 +
+        Math.sin(v * 4 + Math.sin(u * 3) * 1.1) * 0.35 +
+        Math.sin((u + v) * 5) * 0.2
+      );
+    }
+  }
+  const t = new THREE.CanvasTexture(normalMapFromHeight(size, h, 2.6));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = MAX_ANISO;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** PBR-карты для деревянных ящиков: швы досок (normal) и шероховатость (roughness). */
+export function cratePBRTextures(size = 256) {
+  const h = new Float32Array(size * size);
+  const rgh = new Float32Array(size * size);
+  const boards = 5;
+  for (let y = 0; y < size; y++) {
+    const fy = (y / size) * boards;
+    const bi = Math.floor(fy), bf = fy - bi;
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      // доска чуть выпуклая, шов между досками — глубокая борозда
+      const seam = Math.min(bf, 1 - bf);
+      const groove = Math.min(1, seam / 0.07);
+      const grain = 0.5 + 0.5 * Math.sin((x / size) * 40 + bi * 1.7) * Math.sin((y / size) * 9 + bi);
+      h[i] = groove * 0.7 + grain * 0.08 + 0.12;
+      rgh[i] = 0.78 + groove * 0.12 + grain * 0.06;
+    }
+  }
+  const normalMap = new THREE.CanvasTexture(normalMapFromHeight(size, h, 2.2));
+  normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.anisotropy = MAX_ANISO;
+  const roughnessMap = canvasTexture(grayCanvas(size, rgh, (v) => v), { repeat: [1, 1] });
+  return { normalMap, roughnessMap };
+}
+
+/** Альфа-карта лужи: органичное пятно с рваным краем (белое — вода, чёрное — нет). */
+export function puddleAlphaTexture(size = 128, seed = 7) {
+  const n = normalize01(fbm(size, 3, 4, seed));
+  const n2 = normalize01(fbm(size, 8, 3, seed + 41));
+  const c = makeCanvas(size);
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      const dx = (x / size - 0.5) * 2, dy = (y / size - 0.5) * 2;
+      const r = Math.hypot(dx, dy);
+      // рваный радиус: шум сдвигает границу лужи
+      const edgeR = 0.62 + (n[i] - 0.5) * 0.42 + (n2[i] - 0.5) * 0.14;
+      let a = Math.max(0, Math.min(1, (edgeR - r) / 0.16));
+      a = a * a * (3 - 2 * a);
+      const v = Math.round(a * 255);
+      d[i * 4] = v; d[i * 4 + 1] = v; d[i * 4 + 2] = v; d[i * 4 + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.needsUpdate = true;
+  return t;
+}
+
 /** Мягкое пятно на полу: лужа, потёк, масло. */
 export function stainTexture(size = 256, seed = 12) {
   const n = normalize01(fbm(size, 4, 4, seed));

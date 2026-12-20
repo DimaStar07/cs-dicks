@@ -2,7 +2,7 @@
 // Мир 96x96 м, клетка 2 м. Стена — всё, что не входит ни в один открытый прямоугольник.
 
 import * as THREE from 'three';
-import { concreteMaterial, metalMaterial, paintedMaterial, stainTexture, glowSprite, plasterMaterial, brickMaterial, hieroglyphTexture, carpetTexture } from './textures.js';
+import { concreteMaterial, metalMaterial, paintedMaterial, stainTexture, glowSprite, plasterMaterial, brickMaterial, hieroglyphTexture, carpetTexture, waterNormalTexture, puddleAlphaTexture, cratePBRTextures } from './textures.js';
 
 export const CELL = 2;
 export const MAP_HALF = 48;
@@ -1003,8 +1003,12 @@ export function buildMap(scene, renderer, def) {
   const metalMat = metalMaterial({ seed: 21, repeat: [1, 1] });
   const crateMap = crateTexture();
   crateMap.anisotropy = 8;
-  const crateMat = new THREE.MeshStandardMaterial({ map: crateMap, roughness: 0.82, metalness: 0.03, envMapIntensity: 0.4 });
-  const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.72), roughness: 0.8, metalness: 0.05, color: 0xc8bca8 });
+  const cratePBR = cratePBRTextures(256);
+  const crateMat = new THREE.MeshStandardMaterial({
+    map: crateMap, normalMap: cratePBR.normalMap, roughnessMap: cratePBR.roughnessMap,
+    roughness: 1, metalness: 0.03, envMapIntensity: 0.45,
+  });
+  const crateMat2 = new THREE.MeshStandardMaterial({ map: crateTexture(0.72), normalMap: cratePBR.normalMap, roughnessMap: cratePBR.roughnessMap, roughness: 1, metalness: 0.05, color: 0xc8bca8 });
   // материалы детализации: штукатурка, кирпич, дерево, ткань, камень, ковёр, иероглифы, лампа
   const plasterMat = plasterMaterial({ seed: def.id === 'anubis' ? 14 : 4, base: def.wall, repeat: [1, 1] });
   const brickMat = brickMaterial({
@@ -1605,19 +1609,62 @@ export function buildMap(scene, renderer, def) {
     }
   }
 
-  // ----- вода (anubis) -----
+  // ----- вода (anubis): отражение неба + бегущая рябь нормалей -----
+  const waterTex = waterNormalTexture(256);
+  const waterMat = new THREE.MeshPhysicalMaterial({
+    color: 0x123a42, roughness: 0.12, metalness: 0.3,
+    transparent: true, opacity: 0.76, clearcoat: 0.9, clearcoatRoughness: 0.1,
+    envMapIntensity: 1.15, normalMap: waterTex, normalScale: new THREE.Vector2(0.55, 0.55),
+  });
+  ownMaterials.push(waterMat);
   for (const w of def.water || []) {
-    const water = new THREE.Mesh(
-      new THREE.PlaneGeometry(w.w, w.d),
-      new THREE.MeshPhysicalMaterial({
-        color: 0x123a42, roughness: 0.16, metalness: 0.25,
-        transparent: true, opacity: 0.72, clearcoat: 0.8, clearcoatRoughness: 0.12,
-        envMapIntensity: 0.75,
-      }),
-    );
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(w.w, w.d), waterMat);
     water.rotation.x = -Math.PI / 2;
     water.position.set(w.x, 0.03, w.z);
     root.add(water);
+  }
+
+  // ----- лужи: отражение неба (env) + рябь от шагов -----
+  // Точки выбираются детерминированно по клеткам в открытой зоне, вдали от пропсов,
+  // чтобы лужи не наезжали на ящики и стены.
+  const puddleTex = waterNormalTexture(128);
+  puddleTex.repeat.set(1.5, 1.5);
+  const puddleAlpha = puddleAlphaTexture(128, 7);
+  puddleAlpha.repeat.set(1, 1);
+  const puddleMat = new THREE.MeshPhysicalMaterial({
+    color: 0x16323a, roughness: 0.03, metalness: 0.25,
+    transparent: true, opacity: 0.82, alphaMap: puddleAlpha, alphaTest: 0.02,
+    clearcoat: 1.0, clearcoatRoughness: 0.02,
+    envMapIntensity: 2.2, normalMap: puddleTex, normalScale: new THREE.Vector2(0.14, 0.14),
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  ownMaterials.push(puddleMat);
+  // плоскость 2×2: UV 0..1 ложатся на альфа-карту органичной формы
+  const puddleGeo = new THREE.PlaneGeometry(2, 2);
+  puddleGeo.rotateX(-Math.PI / 2);
+  const puddles = [];
+  {
+    // фиксированный набор клеток для каждой карты (в открытых проходах, не у стен)
+    const want = def.id === 'anubis'
+      ? [[-3, -19], [9, -19], [-11, -15], [1, -15], [17, -23], [-3, -7], [13, 21], [-19, 21]]
+      : [[1, -19], [-7, -15], [17, -23], [-15, -23], [21, -23], [25, 5], [-12, 9], [25, -12]];
+    for (const [x, z] of want) {
+      // клетка должна быть открытой и не занятой пропсом
+      if (!grid.openAt(x, z)) continue;
+      let blocked = false;
+      for (const c of colliders) {
+        if (Math.abs(x - c.x) < (c.hw || 0) + 1.1 && Math.abs(z - c.z) < (c.hd || 0) + 1.1) { blocked = true; break; }
+      }
+      if (blocked) continue;
+      const r = 1.35 + ((Math.abs(Math.round(x * 7 + z * 13)) % 5) * 0.14);
+      const m = new THREE.Mesh(puddleGeo, puddleMat);
+      m.position.set(x, 0.018, z);
+      m.scale.set(r, 1, r * 0.86);
+      m.rotation.y = (Math.abs(Math.round(x * 3 + z * 5)) % 6) * 0.5;
+      m.receiveShadow = false;
+      root.add(m);
+      puddles.push({ x, z, r: r * 0.7 });
+    }
   }
 
   // ----- знаки точек A / B -----
@@ -1891,9 +1938,67 @@ export function buildMap(scene, renderer, def) {
 
   grid.setColliders(colliders);
 
-  return { grid, root, colliders, spawn, def, sun, sky, dust, props, ownMaterials,
+  // обновление воды и луж: бегущая рябь нормалей + следы на лужах от шагов
+  const rippleGeo = new THREE.RingGeometry(0.72, 1, 24);
+  rippleGeo.rotateX(-Math.PI / 2);
+  const mapApi = {
+    grid, root, colliders, spawn, def, sun, sky, dust, props, ownMaterials,
     envTarget: envRT, envTexture: envRT.texture,
-    spawnPoints: { t: spawn.t, ct: spawn.ct } };
+    spawnPoints: { t: spawn.t, ct: spawn.ct },
+    puddles,
+    // шаг в лужу → волна: пул колец, без new в кадре
+    ripples: [],
+    water: { tex: waterTex, mat: waterMat },
+    puddleTex,
+    splash(x, z) {
+      for (const pd of puddles) {
+        if (pd.splashCd && pd.splashCd > 0) continue;
+        if (Math.hypot(x - pd.x, z - pd.z) < pd.r * 0.95) {
+          pd.splashCd = 0.22;
+          const ring = mapApi.ripples.find((r) => !r.on);
+          if (ring) {
+            ring.on = true; ring.t = 0; ring.dur = 0.9;
+            ring.mesh.position.set(x, 0.035, z);
+            ring.mesh.scale.setScalar(0.12);
+            ring.mesh.visible = true;
+          }
+          return pd;
+        }
+      }
+      return null;
+    },
+    update(dt) {
+      // рябь нормалей: бегущая текстура — вода и лужи «живые»
+      if (waterTex) {
+        waterTex.offset.x = (waterTex.offset.x + dt * 0.018) % 1;
+        waterTex.offset.y = (waterTex.offset.y + dt * 0.011) % 1;
+      }
+      if (puddleTex) {
+        puddleTex.offset.x = (puddleTex.offset.x + dt * 0.008) % 1;
+        puddleTex.offset.y = (puddleTex.offset.y - dt * 0.006 + 1) % 1;
+      }
+      for (const pd of puddles) if (pd.splashCd > 0) pd.splashCd -= dt;
+      for (const r of mapApi.ripples) {
+        if (!r.on) continue;
+        r.t += dt;
+        const k = 1 - r.t / r.dur;
+        if (k <= 0) { r.on = false; r.mesh.visible = false; r.mesh.material.opacity = 0; continue; }
+        r.mesh.scale.setScalar(0.12 + (1 - k) * 0.7);
+        r.mesh.material.opacity = 0.55 * k;
+      }
+    },
+  };
+  // пул колец (4 шт): у каждого свой материал — прозрачность затухает отдельно
+  for (let i = 0; i < 4; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xbfe6ee, transparent: true, opacity: 0, depthWrite: false });
+    mat.userData = { shared: true };
+    const mesh = new THREE.Mesh(rippleGeo, mat);
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    root.add(mesh);
+    mapApi.ripples.push({ on: false, t: 0, dur: 0.9, mesh });
+  }
+  return mapApi;
 }
 
 // ---------------------------------------------------------------------------

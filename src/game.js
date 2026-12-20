@@ -1549,6 +1549,8 @@ export class Game {
   }
 
   _updateTimers(dt) {
+    // вода и лужи: рябь нормалей + затухание волн от шагов
+    if (this.map && this.map.update) this.map.update(dt);
     for (const p of this.pawns) {
       p.blind = Math.max(0, p.blind - dt);
       p.shake = Math.max(0, p.shake - dt * 2.4);
@@ -1808,6 +1810,12 @@ export class Game {
       if (p.footPhase - p.stepT > 1.35) {
         p.stepT = p.footPhase;
         this.effects.dust(f.pos.clone(), 2, 0.35);
+        // лужа: кольцо-волна + брызги; обычный шаг — только пыль
+        const pd = (this.map && this.map.splash) ? this.map.splash(f.pos.x, f.pos.z) : null;
+        if (pd) {
+          this.effects.dust(f.pos.clone().setY(0.1), 4, 0.6);
+          if (p === this.player) this.audio._noiseHit && this.audio._noiseHit({ dur: 0.08, peak: 0.09, freq: 950, q: 0.9, type: 'bandpass', sweep: 420 });
+        }
         if (p === this.player) this._footstepSound();
       }
     }
