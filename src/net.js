@@ -744,6 +744,10 @@ export class Net {
     inp.walk = !!m.w;
     const g = this.game;
     inp.fire = !!m.fi && g.match && g.match.phase !== 'buy';
+    // короткий клик: пакеты fi=1 и fi=0 могут прийти хосту между его шагами —
+    // inp.fire уже снова false к шагу, выстрел теряется. Запоминаем нажатие
+    // до следующего шага хоста (потребляется в _updatePawnWeapon).
+    if (inp.fire) p._fireLatch = true;
     inp.alt = !!m.al;
     inp.use = !!m.u;
     if (m.rl) inp.reload = true;

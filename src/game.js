@@ -133,6 +133,8 @@ class FighterPawn {
     this.shake = 0;
     this.plantProgress = 0;
     this.defuseProgress = 0;
+    this._fireLatch = false;
+    this._firePrevDown = false;
     this.scoped = 0;
     this.scopeDelay = 0;
     this.reloading = 0;
@@ -1778,8 +1780,15 @@ export class Game {
   // ---------------------------------------------------------------- оружие
   _updatePawnWeapon(p, dt) {
     const f = p.f;
-    if (!p.input.fire) { p._burst = 0; p._firePrevDown = false; }
-    p.spreadHeat = Math.max(0, p.spreadHeat - dt * (p.input.fire ? 1.1 : 2.6));
+    // защёлка выстрела (удалённые клиенты): короткий клик, чьи fi=1 и fi=0
+    // пришли между шагами хоста, всё равно даёт один шаг с зажатым огнём
+    let wantFire = p.input.fire;
+    if (p.remote && p._fireLatch) {
+      wantFire = true;
+      p._fireLatch = false;
+    }
+    if (!wantFire) { p._burst = 0; p._firePrevDown = false; }
+    p.spreadHeat = Math.max(0, p.spreadHeat - dt * (wantFire ? 1.1 : 2.6));
     p.recoil.x *= Math.max(0, 1 - dt * 5.0);
     p.recoil.y *= Math.max(0, 1 - dt * 7.5);
     if (p.reloading > 0) {
@@ -1823,7 +1832,7 @@ export class Game {
       p.scoped = p.weapon.scope ? 1 : 0;
     } else if (!p.remote) p.scoped = 0; // у удалённого прицел приходит из ввода клиента
 
-    if (!p.input.fire || p.switchCd > 0 || p.grenadePending) return;
+    if (!wantFire || p.switchCd > 0 || p.grenadePending) return;
     const w = p.weapon;
     if (w.slot === 'grenade') { /* гранаты метаются по кнопке */ }
     if (w.mag) {
