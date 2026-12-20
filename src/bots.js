@@ -233,7 +233,20 @@ export class BotAI {
     const b = this.game.bomb;
     const p = this.p;
     if (p.team === 't' && p.f.hasBomb) return true;
-    if (p.team === 'ct' && b.state === 'planted') return true;
+    if (p.team === 'ct' && b.state === 'planted') {
+      // разминирует только ближайший CT; остальные не бросают бой, чтобы бежать к бомбе
+      // (иначе все пятеро сбегались к ней и подставлялись под огонь T)
+      let nearest = null, nd = 1e9;
+      for (const o of this.game.pawns) {
+        if (o.team !== 'ct' || !o.alive || o.isBot === false) continue;
+        const d = dist2d(o.pos, b.pos);
+        if (d < nd - 1e-6) { nd = d; nearest = o; }
+      }
+      for (const o of this.game.pawns) {
+        if (o.team === 'ct' && o.alive && !o.isBot && o.defuseProgress > 0.02) return false;
+      }
+      return nearest === p;
+    }
     if (p.team === 't' && b.state === 'dropped') {
       let nearest = null, nd = 1e9;
       for (const o of this.game.pawns) {
@@ -342,8 +355,29 @@ export class BotAI {
       return;
     }
 
-    // CT — идём разминировать
+    // CT — идём разминировать. Разминирует только ближайший к бомбе живой CT-бот
+    // (все сразу, толпясь у бомбы, они мешали друг другу и не успевали за 10 с);
+    // остальные прикрывают: держат точку и смотрят на подступы. Человек-игрок
+    // разминирует сам — рядом с ним боты не толпятся.
     if (p.team === 'ct' && b.state === 'planted' && b.pos) {
+      let humanDefusing = false;
+      for (const o of g.pawns) {
+        if (o.team === 'ct' && o.alive && !o.isBot && o.defuseProgress > 0.02) { humanDefusing = true; break; }
+      }
+      let nearest = null, nd = 1e9;
+      for (const o of g.pawns) {
+        if (o.team !== 'ct' || !o.alive || !o.isBot) continue;
+        const d = dist2d(o.pos, b.pos);
+        if (d < nd - 1e-6) { nd = d; nearest = o; }
+      }
+      if (humanDefusing || nearest !== p) {
+        // прикрываем разминирующего: позиция рядом с бомбой, но не в упор
+        const ang = (p.name.length % 7) * 0.9;
+        const gx = b.pos.x + Math.cos(ang) * 5, gz = b.pos.z + Math.sin(ang) * 5;
+        this._followPathTo({ x: gx, z: gz }, dt, 1.2);
+        this._scanAround(dt);
+        return;
+      }
       if (dist2d(p.pos, b.pos) < 1.6) {
         p.input.forward = 0; p.input.right = 0;
         p.input.crouch = true;
