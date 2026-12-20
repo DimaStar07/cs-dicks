@@ -1558,6 +1558,53 @@ export function buildMap(scene, renderer, def) {
     props.push(g);
   }
 
+  // ----- батчинг пропсов: вся статика склеивается по (материал, тени) в один меш -----
+  // Было ~433 отдельных меша / ~976 draw calls; становятся десятки мешей.
+  {
+    root.updateMatrixWorld(true);
+    const buckets = new Map();
+    for (const pg of props) {
+      pg.updateMatrixWorld(true);
+      pg.traverse((o) => {
+        if (!o.isMesh || o.isSprite || o.isInstancedMesh) return;
+        if (!o.material || Array.isArray(o.material)) return;
+        const key = o.material.uuid + '|' + (o.castShadow ? 1 : 0) + '|' + (o.receiveShadow ? 1 : 0);
+        let b = buckets.get(key);
+        if (!b) { b = { mat: o.material, cast: o.castShadow, recv: o.receiveShadow, geos: [] }; buckets.set(key, b); }
+        const geo = o.geometry.clone();
+        geo.applyMatrix4(o.matrixWorld);
+        // mergeGeos ждёт index/normal/uv — у неиндексированных (Extrude) и редких геометрий достраиваем
+        if (!geo.index) {
+          const n = geo.attributes.position.count;
+          const idx = new Uint32Array(n);
+          for (let i = 0; i < n; i++) idx[i] = i;
+          geo.setIndex(new THREE.BufferAttribute(idx, 1));
+        }
+        if (!geo.attributes.normal) geo.computeVertexNormals();
+        if (!geo.attributes.uv) {
+          geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+        }
+        b.geos.push(geo);
+      });
+    }
+    // старые группы убираем со сцены и освобождаем их геометрии
+    for (const pg of props) {
+      root.remove(pg);
+      pg.traverse((o) => { if (o.isMesh && o.geometry && !o.geometry.userData.disposed) { o.geometry.dispose(); o.geometry.userData.disposed = true; } });
+    }
+    props.length = 0;
+    for (const b of buckets.values()) {
+      if (!b.geos.length) continue;
+      const merged = mergeGeos(b.geos);
+      for (const gg of b.geos) gg.dispose();
+      const m = new THREE.Mesh(merged, b.mat);
+      m.castShadow = b.cast; m.receiveShadow = b.recv;
+      m.frustumCulled = false;
+      root.add(m);
+      props.push(m);
+    }
+  }
+
   // ----- вода (anubis) -----
   for (const w of def.water || []) {
     const water = new THREE.Mesh(
