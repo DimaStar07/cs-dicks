@@ -226,7 +226,11 @@ function handleKey(code) {
   if (!ui.loaded) return;
   if (code === 'KeyB') {
     if ($('buy').classList.contains('show')) closeBuy();
-    else openBuy();
+    else if (game.mode === 'playing' && game.match && game.match.phase !== 'buy') {
+      // отбивка: закупка уже закрыта — не молчим
+      game.audio.switchWeapon();
+      showCenter('ЗАКУПКА ЗАКРЫТА', 'магазин доступен только в начале раунда', false, 1.4);
+    } else openBuy();
   }
   if (code === 'Escape') {
     if ($('buy').classList.contains('show')) { closeBuy(); return; }
@@ -285,7 +289,7 @@ function handleState(s) {
   $('ammo-num').textContent = s.ammo === Infinity ? '∞' : s.ammo;
   $('reserve-num').textContent = s.reserve ? ' / ' + s.reserve : '';
   $('ammo-num').style.color = (s.ammo !== Infinity && s.ammo <= 5) ? 'var(--red)' : '';
-  $('fps').textContent = s.fps + ' FPS';
+  $('fps').textContent = s.fps + ' FPS · ' + (s.calls || 0) + ' вызовов · ' + Math.round((s.tris || 0) / 1000) + 'k тр.';
   $('buy-money').textContent = s.money;
   {
     const nh = $('net-hud');

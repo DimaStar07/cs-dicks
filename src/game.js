@@ -2857,6 +2857,11 @@ export class Game {
   render() {
     // при потерянном WebGL-контексте не даём рендерить, чтобы не сыпать ошибками
     if (this.contextLost) return;
+    // счётчик renderer.info для HUD: без autoReset=false каждый проход
+    // постобработки сбрасывал бы статистику и показывал «1 вызов · 0k тр.»
+    const info = this.renderer.info;
+    info.autoReset = false;
+    info.reset();
     try {
       this.effects.render();
       if (this.composer && this.composer.passes.length) {
@@ -2946,6 +2951,9 @@ export class Game {
         kills: x.f.kills, deaths: x.f.deaths, money: x.money, hasBomb: x.f.hasBomb,
       })),
       fps: Math.round(this.fpsAvg),
+      // счётчик рендера для замеров (renderer.info от последнего кадра)
+      calls: this.renderer ? this.renderer.info.render.calls : 0,
+      tris: this.renderer ? this.renderer.info.render.triangles : 0,
     });
   }
 }
