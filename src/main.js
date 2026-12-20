@@ -1100,6 +1100,9 @@ function initLobby() {
 }
 
 function setLobbyStatus(text, kind = '') {
+  // синхронизируем кэш net: «Подключение к …» ставит main.js, минуя Net,
+  // иначе net._status('') счёл бы статус пустым и не снял бы его
+  if (net) { net._statusText = text || ''; net._statusKind = kind || ''; }
   for (const id of ['lobby-status', 'lobby-status2']) {
     const el = $(id);
     if (!el) continue;

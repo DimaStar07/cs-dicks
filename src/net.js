@@ -500,7 +500,6 @@ export class Net {
   }
 
   _onMqttOpen() {
-    if (this._statusKind === 'warn') this._status('', '');
     if (this.role === 'host' && this.code) {
       // хост закрепляет брокер комнаты, как только подключился
       if (this.mqtt && this.mqtt.pinnedBroker == null) this.mqtt.pinBroker(this.mqtt.brokerIdx);
@@ -520,7 +519,10 @@ export class Net {
   }
 
   _status(text, kind = '') {
-    this._statusKind = kind || '';
+    const k = kind || '';
+    if (this._statusText === text && this._statusKind === k) return;
+    this._statusText = text;
+    this._statusKind = k;
     if (this.ev.onStatus) this.ev.onStatus(text, kind);
   }
 
@@ -1288,9 +1290,9 @@ export class Net {
     if (m.t === 'state') {
       this.roomInfo = m;
       this._stateAt = performance.now();
-      // хост ответил и мы в комнате — снимаем старые предупреждения
-      // («Лобби не отвечает…» могло висеть, пока поднимался MQTT клиента)
-      if (this._statusKind && m.players && m.players.some((p) => p.id === this.id)) this._status('', '');
+      // хост ответил и мы в комнате — снимаем любой статус ожидания
+      // («Подключение к …», «Лобби не отвечает…» — main.js ставит их сам, мимо _status)
+      if (m.players && m.players.some((p) => p.id === this.id)) this._status('', '');
       // закрепляемся на брокере хоста (если уже на нём — no-op)
       if (m.br != null && this.mqtt) this.mqtt.pinBroker(m.br);
       if (m.status === 'playing' && !this.inGame) {
