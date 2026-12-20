@@ -1084,12 +1084,12 @@ function initLobby() {
       if (code) joinRoom(code);
     });
   }
-  // ссылка-приглашение ?join=CODE
+  // ссылка-приглашение ?join=CODE: сразу входим в комнату (без лишнего клика)
   const url = new URL(location.href);
-  const j = url.searchParams.get('join') || url.searchParams.get('code');
+  const j = parseJoinInput(url.searchParams.get('join') || url.searchParams.get('code') || '');
   if (j) {
-    $('join-code').value = j.toUpperCase();
-    setLobbyStatus('Приглашение в комнату ' + j.toUpperCase() + ' — нажми «ВОЙТИ».', '');
+    $('join-code').value = j;
+    joinRoom(j);
   } else if (net.role === 'host' && net.code) {
     showRoom(net.code);
   } else if (net.role === 'client' && net.code) {
@@ -1308,6 +1308,15 @@ function track() {}
 // ------------------------------------------------------------------ отладка
 window.__ui = ui;
 window.__start = startGame;
+
+// ссылка-приглашение ?join=CODE: открываем лобби и подключаемся сами
+{
+  const url0 = new URL(location.href);
+  if (url0.searchParams.get('join') || url0.searchParams.get('code')) {
+    showScreen('lobby');
+    initLobby();
+  }
+}
 
 // автостарт при ?auto=1 (для тестов)
 if (new URL(location.href).searchParams.get('auto') === '1') {
