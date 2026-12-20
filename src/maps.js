@@ -1183,7 +1183,8 @@ export function buildMap(scene, renderer, def) {
       mesh.rotation.y = Math.PI / 2 * Math.round(rot / (Math.PI / 2));
       mesh.castShadow = true; mesh.receiveShadow = true;
       g.add(mesh);
-      if (!p.y) colliders.push({ x: p.x, z: p.z, hw: s / 2, hd: s / 2, h: s, step: s });
+      // дерево пробивается пулями: pen — множитель урона за ящиком (CS2-механика)
+      if (!p.y) colliders.push({ x: p.x, z: p.z, hw: s / 2, hd: s / 2, h: s, step: s, pen: 0.55 });
     } else if (p.t === 'barrel') {
       const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 1.15, 16), metalMat);
       mesh.position.y = 0.575;
@@ -1267,7 +1268,7 @@ export function buildMap(scene, renderer, def) {
       }
       g.add(lg);
       const [cx, cz] = loc(0.08 * s, -0.06 * s);
-      colliders.push({ x: cx, z: cz, hw: s * 0.62, hd: s * 0.62, h: s + s2, step: s + s2 });
+      colliders.push({ x: cx, z: cz, hw: s * 0.62, hd: s * 0.62, h: s + s2, step: s + s2, pen: 0.5 });
     } else if (p.t === 'sack') {
       // мешок/тюк из песка
       const lg = new THREE.Group();

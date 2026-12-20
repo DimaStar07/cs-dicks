@@ -382,6 +382,8 @@ export class Game {
     this._tmpPoint = new THREE.Vector3();
     this._tmpHitPoint = new THREE.Vector3();
     this._tmpHitNormal = new THREE.Vector3();
+    this._tmpPenPoint = new THREE.Vector3();
+    this._tmpPenNormal = new THREE.Vector3();
     this._shotResult = { hit: false, point: this._tmpPoint, head: false };
     this._lowFpsTime = 0;
     this._autoQuality = 0;
@@ -1997,10 +1999,13 @@ export class Game {
   }
 
   _castShot(src, eye, dir, range) {
-    // стены: шаг по сетке
+    // стены: шаг по сетке; деревянные ящики пробиваются с падением урона
     let wallDist = range;
     const wallHit = this._raycastWalls(eye, dir, range);
     if (wallHit) wallDist = wallHit.dist;
+    // вход в пробитый ящик храним и при промахе (луч вышел за range/в небо)
+    const penEntry = (wallHit && wallHit.penEntry) || this._lastPenEntry || null;
+    const penMult = wallHit && wallHit.penEntry ? wallHit.pen : (this._lastPenMult || 1);
 
     let best = null, bestDist = wallDist;
     for (const o of this.pawns) {
@@ -2030,6 +2035,12 @@ export class Game {
       const falloff = w.falloff || 0;
       const k = clamp(1 - (best.dist / (w.range || 60)) * falloff * 1.4, 0.18, 1);
       dmg *= k;
+      // пуля прошла сквозь дерево до цели — урон режется (pen кажого ящика)
+      if (penEntry && best.dist > penEntry.dist) {
+        dmg *= penMult;
+        // вход в ящик: искра/щепки на входе, пуля летит дальше
+        this.effects.spark(penEntry.point, penEntry.normal);
+      }
       this._damage(best.pawn, dmg, src, w.key, best.head, best.zone);
       // крови/брызг побольше: попадание должно читаться издалека
       this.effects.goo(point, dir, best.head ? 18 : 11, best.head ? 1.7 : 1.05);
@@ -2041,6 +2052,9 @@ export class Game {
     } else if (wallHit) {
       this.effects.spark(point, wallHit.normal);
       if (src === this.player) this.audio.impact();
+    } else if (penEntry) {
+      // пуля ушла сквозь ящик и никого не задела — щепки на входе
+      this.effects.spark(penEntry.point, penEntry.normal);
     }
     this._shotResult.hit = !!best;
     this._shotResult.head = best ? best.head : false;
@@ -2098,10 +2112,16 @@ export class Game {
   }
 
   _raycastWalls(eye, dir, range) {
-    // DDA по клеткам
+    // DDA по клеткам; деревянные пропсы (pen) пробиваются: запоминаем вход и
+    // множитель урона, а пуля летит дальше до первой твёрдой стены
     const g = this.map.grid;
     const step = 0.18;
     let px = eye.x, py = eye.y, pz = eye.z;
+    let inPen = null;
+    let penEntry = null;
+    let penMult = 1;
+    this._lastPenEntry = null;
+    this._lastPenMult = 1;
     for (let t = step; t < range; t += step) {
       const x = eye.x + dir.x * t;
       const z = eye.z + dir.z * t;
@@ -2109,24 +2129,43 @@ export class Game {
       if (y < 0.02) {
         this._tmpHitPoint.set(x, 0.02, z);
         this._tmpHitNormal.set(0, 1, 0);
-        return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal };
+        return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal, penEntry, pen: penMult };
       }
       if (y > 4.6) { px = x; py = y; pz = z; continue; }
       if (!g.openAt(x, z)) {
         this._tmpHitPoint.set(x, y, z);
         this._tmpHitNormal.set(px - x, 0, pz - z).normalize();
-        return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal };
+        return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal, penEntry, pen: penMult };
       }
       // пропсы
+      let hitC = null;
       for (const c of this.map.colliders) {
-        if (Math.abs(x - c.x) < c.hw && Math.abs(z - c.z) < c.hd && y < (c.h || 1.2)) {
+        if (Math.abs(x - c.x) < c.hw && Math.abs(z - c.z) < c.hd && y < (c.h || 1.2)) { hitC = c; break; }
+      }
+      if (hitC) {
+        if (hitC.pen) {
+          // вошли в пробиваемый ящик — фиксируем вход один раз и летим дальше
+          if (inPen !== hitC) {
+            inPen = hitC;
+            penMult *= hitC.pen;
+            if (!penEntry) {
+              this._tmpPenPoint.set(x, y, z);
+              this._tmpPenNormal.set(-dir.x, 0, -dir.z).normalize();
+              penEntry = { dist: t, point: this._tmpPenPoint, normal: this._tmpPenNormal };
+            }
+          }
+        } else {
           this._tmpHitPoint.set(x, y, z);
           this._tmpHitNormal.set(-dir.x, 0, -dir.z).normalize();
-          return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal };
+          return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal, penEntry, pen: penMult };
         }
+      } else if (inPen) {
+        inPen = null; // вышли из ящика
       }
       px = x; py = y; pz = z;
     }
+    this._lastPenEntry = penEntry;
+    this._lastPenMult = penMult;
     return null;
   }
 
