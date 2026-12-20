@@ -83,6 +83,7 @@ class FighterPawn {
     this.helmet = false;
     this.defuser = false;
     this.scoped = 0;
+    this.scopeDelay = 0;
     this.reloading = 0;
     this.switchCd = 0;
     this.autoReload = false;
@@ -133,6 +134,7 @@ class FighterPawn {
     this.plantProgress = 0;
     this.defuseProgress = 0;
     this.scoped = 0;
+    this.scopeDelay = 0;
     this.reloading = 0;
     this.switchCd = 0;
     this.autoReload = false;
@@ -225,6 +227,7 @@ class FighterPawn {
     this.reloading = 0;
     this.switchCd = 0.32;
     this.scoped = 0;
+    this.scopeDelay = 0;
     this.f.weapon = key;
     // syncWeaponModel сам переприкрепляет вьюмодель игроку
     this.syncWeaponModel();
@@ -1798,14 +1801,20 @@ export class Game {
       if (w.mag && (p.f.ammo[p.weaponKey] || 0) < w.mag && (p.f.ammo[p.weaponKey + ':reserve'] || 0) > 0) {
         p.reloading = w.reload;
         p.scoped = 0;
+        p.scopeDelay = 0;
         if (p === this.player) this.audio.reload();
       }
     }
 
     // прицеливание (снайперка)
+    if (p.scopeDelay > 0) p.scopeDelay = Math.max(0, p.scopeDelay - dt);
     if (p.weapon.scope && p === this.player) {
       if (p.input.alt && !p._altPrev) {
         p.scoped = p.scoped > 0 ? 0 : 1;
+        // задержка прицеливания: первые ~0.22 с после нажатия ПКМ прицел ещё
+        // «поднимается» — точность как без зума (CS2-механика)
+        if (p.scoped) p.scopeDelay = 0.22;
+        else p.scopeDelay = 0;
       }
       p._altPrev = p.input.alt;
     } else if (p.isBot) {
@@ -1854,7 +1863,9 @@ export class Game {
     const spread = (w.spread || 0.01)
       * (1 + heat * (focus ? 1.2 : 2.6))
       * (1 + moving * (focus ? 0.1 : 0.22))
-      * (p.scoped ? 0.25 : 1)
+      // прицел снайперки ×0.25; без прицела (или пока прицел поднимается)
+      // «мажет»: конус не меньше ~2.6° — как в CS2 (AWP без зума почти не попадает)
+      * (w.scope ? ((!p.scoped || p.scopeDelay > 0) ? Math.max(9, 0.045 / (w.spread || 0.01)) : 0.25) : 1)
       * (p.f.onGround ? 1 : (focus ? 1.3 : 1.9))
       * (1 - (focus ? 0.9 : 0.68) * crouchK)
       * (focus && p.input.forward === 0 && p.input.right === 0 ? 0.35 : 1);
@@ -2803,7 +2814,7 @@ export class Game {
         * (1 + p.spreadHeat * 0.9)
         * (1 + Math.min(1, Math.hypot(p.f.vel.x, p.f.vel.z) / 5) * 0.6)
         * (1 - 0.68 * Math.max(0, Math.min(1, p.f.crouch || 0)))
-        * (p.scoped ? 0.25 : 1))) : 0,
+        * (p.weapon && p.weapon.scope ? ((!p.scoped || p.scopeDelay > 0) ? Math.max(9, 0.045 / (p.weapon.spread || 0.01)) : 0.25) : 1))) : 0,
       spectating: p && !p.alive && this.spectate ? this.spectate.name : null,
       bomb: bombInfo,
       kills: p ? p.f.kills : 0,

@@ -836,18 +836,29 @@ export class MapGrid {
   }
 
   randomOpenNear(x, z, radius) {
-    let first = null;
+    const blocked = (px, pz) => this._solids.some((c) => Math.abs(px - c.x) < c.hw + 0.42 && Math.abs(pz - c.z) < c.hd + 0.42);
+    let first = null, firstBlocked = null;
     for (let k = 0; k < 60; k++) {
       const a = Math.random() * Math.PI * 2;
       const d = Math.random() * radius;
       const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
       if (!this.openAt(px, pz)) continue;
-      if (!first) first = { x: px, z: pz };
       // не влезать в ящики/колонны
-      if (this._solids.some((c) => Math.abs(px - c.x) < c.hw + 0.5 && Math.abs(pz - c.z) < c.hd + 0.5)) continue;
+      if (blocked(px, pz)) { if (!firstBlocked) firstBlocked = { x: px, z: pz }; continue; }
+      if (!first) first = { x: px, z: pz };
       return { x: px, z: pz };
     }
-    return first || { x, z };
+    if (first) return first;
+    // все 60 попыток упёрлись в пропсы — спиралью ищем свободную открытую клетку
+    // (раньше тут возвращался first, который мог быть внутри ящика, или {x,z} — стена)
+    for (let r = 0.5; r <= radius + 2; r += 0.5) {
+      for (let s = 0; s < 16; s++) {
+        const a = (s / 16) * Math.PI * 2;
+        const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+        if (this.openAt(px, pz) && !blocked(px, pz)) return { x: px, z: pz };
+      }
+    }
+    return firstBlocked || first || { x, z };
   }
 }
 
