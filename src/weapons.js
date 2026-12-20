@@ -163,13 +163,13 @@ export const WEAPONS = {
     key: 'g3sg1', slot: 'primary', name: 'ЧЛЕН-Г3', short: 'G3SG1',
     price: 5000, damage: 80, rate: 0.25, range: 72, speed: 180, spread: 0.006,
     falloff: 0.08, pellets: 1, mag: 20, reserve: 90, reload: 3.4, kick: 2.8,
-    moveSpeed: 0.82, armorPen: 0.85, headMul: 4.0, killReward: 300, team: 't', auto: false, scope: true,
+    moveSpeed: 0.82, armorPen: 0.85, headMul: 2.5, killReward: 300, team: 't', auto: false, scope: true,
   },
   scar20: {
     key: 'scar20', slot: 'primary', name: 'ЧЛЕН-СКАР', short: 'SCAR-20',
     price: 5000, damage: 80, rate: 0.25, range: 72, speed: 180, spread: 0.006,
     falloff: 0.08, pellets: 1, mag: 20, reserve: 90, reload: 3.4, kick: 2.8,
-    moveSpeed: 0.82, armorPen: 0.85, headMul: 4.0, killReward: 300, team: 'ct', auto: false, scope: true,
+    moveSpeed: 0.82, armorPen: 0.85, headMul: 2.5, killReward: 300, team: 'ct', auto: false, scope: true,
   },
   negev: {
     key: 'negev', slot: 'primary', name: 'ЧЛЕН-НЕГЕВ', short: 'NEGEV',
@@ -201,8 +201,8 @@ export const WEAPONS = {
   },
   molotov: {
     key: 'molotov', slot: 'grenade', name: 'МОЛОТОВ', short: 'MOLOTOV',
-    price: 400, damage: 0, radius: 3.8, fuse: 0, speed: 26, gravity: 14,
-    duration: 7, dps: 20, team: 'both', maxCarry: 1,
+    price: 400, damage: 0, radius: 3.5, fuse: 0, speed: 26, gravity: 14,
+    duration: 12, dps: 18, team: 'both', maxCarry: 1,
   },
 };
 

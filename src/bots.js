@@ -122,6 +122,10 @@ export class BotAI {
     this.strafe = Math.random() < 0.5 ? 1 : -1;
     this.strafeT = 0;
     this.jiggle = 0;
+    this._stuckStrafe = 0;
+    this._stuckDir = 1;
+    this.burstStart = 0;
+    this.burstT = 0;
     this.plan = null;
     this.tasks = [];
     this.plantT = 0;
@@ -529,7 +533,9 @@ export class BotAI {
       const dirTo = targetPos.clone().sub(eye).normalize();
       const look = p.aimDir();
       const dot = dirTo.dot(look);
-      const noticed = dot > this.diff.fov * 0.25 || d < 6 || (g.state && g.state.noise);
+      // шум: недавний выстрел рядом (в радиусе 18 м) привлекает внимание даже вне конуса
+      const noise = g.lastShotT && (g.time - g.lastShotT < 1.2) && d < 18;
+      const noticed = dot > this.diff.fov * 0.25 || d < 6 || noise;
       if (!noticed) continue;
       let score = d;
       if (o === this.target) score -= 8;      // приоритет текущей цели
@@ -584,7 +590,7 @@ export class BotAI {
 
   _smokeBetween(a, b) {
     const g = this.game;
-    for (const s of (this.game.effects.smokesFx || [])) {
+    for (const s of (this.game.smokesFx || [])) {
       if (s.fire) continue;
       const sm = s.obj.position;
       // лежит ли точка дыма близко к линии
@@ -670,7 +676,9 @@ export class BotAI {
     p.input.right = 0;
     p.input.walk = false;
     // присед для точности на дистанции
-    p.input.crouch = d > 12 && Math.random() < 0.02 ? !p.input.crouch : p.input.crouch;
+    // присед для точности на дистанции (и обязательно встаём, если присели у закладки)
+    if (d > 12 && Math.random() < 0.02) p.input.crouch = !p.input.crouch;
+    else if (d <= 8) p.input.crouch = false;
 
     // стрельба
     const aimDot = dir.normalize().dot(p.aimDir());

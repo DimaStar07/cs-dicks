@@ -80,6 +80,29 @@ class MqttConn {
     this._connectedOnce = false;
     this._pending = new Set();
     this._prefer = null;
+    // закреплённый брокер (индекс): хост закрепляет свой, клиент — брокер хоста.
+    // Без этого после переподключения хост и клиент могли разъехаться по разным
+    // брокерам (emqx/hivemq) и сигналинг join/offer/answer терялся навсегда.
+    this.pinnedBroker = null;
+  }
+
+  pinBroker(idx) {
+    if (idx == null) { this.pinnedBroker = null; return; }
+    const i = idx % BROKERS.length;
+    const same = this.pinnedBroker === i && this.brokerIdx === i;
+    this.pinnedBroker = i;
+    if (same || this.closedByUs) return;
+    this.useBroker(i);
+  }
+
+  /** Пересесть на брокер сейчас (без закрепления; клиент до получения state хоста). */
+  useBroker(idx) {
+    const i = idx % BROKERS.length;
+    if (this.brokerIdx === i && this.connected) return;
+    this.brokerIdx = i;
+    this.connected = false;
+    this._closeAll();
+    this._connect();
   }
 
   start() {
@@ -121,21 +144,25 @@ class MqttConn {
     this.pingTimer = null;
     this.hedgeT = null;
     this.rx = new Uint8Array(0);
+    if (this.pinnedBroker != null) this.brokerIdx = this.pinnedBroker;
     const t0 = performance.now();
     this._spawn();
     // хедж: пока не подключились, пробуем свежими сокетами к ТОМУ ЖЕ брокеру
     this.hedgeT = setInterval(() => {
       if (this.closedByUs || this.connected) return;
-      if (this._pending.size >= 3) {
+      if (this._pending.size >= 2) {
         const arr = [...this._pending];
         this._kill(arr[0]); this._pending.delete(arr[0]);
       }
       this._spawn();
-    }, 1200);
-    // этот брокер не отвечает 12 с — переключаемся на следующий и пробуем его
+    }, 1800);
+    // этот брокер не отвечает 12 с — переключаемся на следующий и пробуем его.
+    // Если брокер был закреплён — закрепление переезжает вместе с нами: хост
+    // объявит новый br в анонсе/state, и клиенты подтянутся за ним.
     this.brokerT = setTimeout(() => {
       if (this.closedByUs || this.connected) return;
       this.brokerIdx = (this.brokerIdx + 1) % BROKERS.length;
+      if (this.pinnedBroker != null) this.pinnedBroker = this.brokerIdx;
       this._closeAll();
       this._connect();
     }, 12000);
@@ -173,6 +200,7 @@ class MqttConn {
           this.connected = true;
           this.txCount = 0; this.rxCount = 0; this._rotating = false;
           this._connectedOnce = true;
+          this._retryDelay = 600;
           clearInterval(this.hedgeT);
           this.hedgeT = null;
           clearTimeout(this.brokerT);
@@ -216,7 +244,10 @@ class MqttConn {
     if (this.onClose) this.onClose();
     if (!this.closedByUs) {
       clearTimeout(this.retryT);
-      this.retryT = setTimeout(() => { if (!this.closedByUs && !this.connected) this._connect(); }, 600);
+      // backoff: 0.6 → 1.2 → 2.4 → 4.8 → 5 с (брокер не любит шквал CONNECT с одного IP)
+      const d = this._retryDelay || 600;
+      this._retryDelay = Math.min(5000, Math.round(d * 1.6));
+      this.retryT = setTimeout(() => { if (!this.closedByUs && !this.connected) this._connect(); }, d);
     }
   }
 
@@ -470,6 +501,8 @@ export class Net {
 
   _onMqttOpen() {
     if (this.role === 'host' && this.code) {
+      // хост закрепляет брокер комнаты, как только подключился
+      if (this.mqtt && this.mqtt.pinnedBroker == null) this.mqtt.pinBroker(this.mqtt.brokerIdx);
       this.mqtt.subscribe(roomTopic(this.code, 'c'));
       // после переподключения брокера старые подписки потеряны — вернуть и публичную ленту
       this.mqtt.subscribe(LOBBY_TOPIC);
@@ -499,6 +532,8 @@ export class Net {
     this.active = true;
     this.inGame = false;
     this.roomInfo = null;
+    // хост закрепляет тот брокер, на котором создана комната: клиенты сядут туда же
+    if (this.mqtt) this.mqtt.pinBroker(this.mqtt.brokerIdx);
     this.room = {
       code: this.code, hostId: this.id, hostName: this.name,
       mapId: mapId === 'anubis' ? 'anubis' : 'dust2',
@@ -509,6 +544,7 @@ export class Net {
       players: new Map([[this.id, { id: this.id, name: this.name, team: 't', host: true }]]),
     };
     const m = this._ensureMqtt();
+    if (m.connected) m.pinBroker(m.brokerIdx);
     m.subscribe(roomTopic(this.code, 'c'));
     if (m.connected) {
       this._publishState();
@@ -539,6 +575,8 @@ export class Net {
     return {
       t: 'state', code: r.code, hostId: r.hostId, hostName: r.hostName,
       map: r.mapId, size: r.size, difficulty: r.difficulty, public: r.public, status: r.status,
+      // брокер хоста: клиент закрепляется на нём же (иначе сигналинг теряется)
+      br: this.mqtt ? this.mqtt.brokerIdx : 0,
       players: [...r.players.values()].map((p) => ({ id: p.id, name: p.name, team: p.team, host: p.id === r.hostId })),
     };
   }
@@ -559,7 +597,8 @@ export class Net {
     const r = this.room;
     this.mqtt.publish(LOBBY_TOPIC, {
       t: 'pub', code: r.code, host: r.hostName, map: r.mapId, size: r.size,
-      humans: r.players.size, max: r.size * 2, status: r.status, ts: Date.now(),
+      humans: r.players.size, max: r.size * 2, status: r.status,
+      br: this.mqtt ? this.mqtt.brokerIdx : 0, ts: Date.now(),
     });
   }
 
@@ -652,12 +691,20 @@ export class Net {
         break;
       }
       case 'rtc': {
-        if (m.k === 'answer' && m.id && m.sdp) this._handleAnswer(m.id, m.sdp);
+        if (m.k === 'answer' && m.id && m.sdp) this._handleAnswer(m.id, m.sdp, m.seq);
         break;
       }
       case 'rtcWant': {
         if (!m.id) return;
-        const peer = this.peers.get(m.id) || this._ensurePeer(m.id);
+        let peer = this.peers.get(m.id);
+        // канал оборвался (dc закрыт, pc в failed/closed/disconnected) — пересоздаём
+        // соединение, иначе повторный оффер на мёртвом pc ни к чему не приведёт
+        const dead = peer && !peer.opened && (
+          !peer.pc || ['failed', 'closed', 'disconnected'].includes(peer.pc.connectionState) ||
+          (peer.dc && (peer.dc.readyState === 'closed' || peer.dc.readyState === 'closing'))
+        );
+        if (dead) { this._closePeer(m.id); peer = null; }
+        if (!peer) peer = this._ensurePeer(m.id);
         if (peer && !peer.opened) this._sendOffer(peer);
         break;
       }
@@ -760,21 +807,27 @@ export class Net {
     }
   }
 
-  async _handleAnswer(id, sdp) {
+  async _handleAnswer(id, sdp, seq) {
     const peer = this.peers.get(id);
     if (!peer || !peer.pc) return;
+    // повторный/устаревший answer (клиент ответил на тот же оффер дважды) — не трогаем
+    if (seq && peer.answerSeq === seq) return;
+    if (peer.pc.signalingState !== 'have-local-offer' || peer.answering) return;
+    peer.answering = true;
     try {
-      if (peer.pc.signalingState === 'have-local-offer') {
-        await peer.pc.setRemoteDescription({ type: 'answer', sdp });
-      }
+      await peer.pc.setRemoteDescription({ type: 'answer', sdp });
+      if (seq) peer.answerSeq = seq;
     } catch (e) {
       this._errCount++; this.lastErr = String(e && e.stack || e);
+    } finally {
+      peer.answering = false;
     }
   }
 
   _peerOpened(peer) {
     if (peer.opened) return;
     peer.opened = true;
+    peer.everOpened = true;
     this._rtcT = performance.now();
     // после установки канала сразу шлём снапшот (если матч идёт)
     if (this.room && this.room.status === 'playing' && this.inGame) this._sendSnapshotNow(peer.id);
@@ -789,7 +842,8 @@ export class Net {
   _peerLost(id) {
     const r = this.room;
     if (this.role !== 'host' || !r || r.status !== 'playing') return;
-    // канал игры пропал: если клиент не переподключится за 5 с — его пауна заберёт бот
+    // канал игры пропал: если клиент не переподключится за 10 с — его пауна заберёт бот
+    // (клиент просит новый оффер раз в 2.5 с; рукопожатие занимает ~1-3 с)
     clearTimeout(this._peerLostT && this._peerLostT.get && this._peerLostT.get(id));
     if (!this._peerLostT) this._peerLostT = new Map();
     const t = setTimeout(() => {
@@ -797,7 +851,7 @@ export class Net {
       if (peer && peer.opened) return;
       const p = this._pawnById(id);
       if (p) this._peerLeft(id, p.name);
-    }, 6000);
+    }, 10000);
     this._peerLostT.set(id, t);
   }
 
@@ -838,16 +892,28 @@ export class Net {
   }
 
   // ------------------------------------------------------------- WebRTC (клиент)
-  _clientSetupRtc() {
+  _clientSetupRtc(silent = false) {
     if (this.role !== 'client' || this._rtcBusy) return;
     this._rtcBusy = true;
     try {
+      // мёртвое соединение (failed/closed) не переиспользуем — поднимаем новое
+      if (this.pc && ['failed', 'closed'].includes(this.pc.connectionState)) {
+        try { this.pc.close(); } catch {}
+        this.pc = null; this.dc = null; this._rtcOpen = false;
+      }
       if (!this.pc) {
         const pc = new RTCPeerConnection(RTC_CFG);
         this.pc = pc;
         pc.onicecandidate = () => {};
         pc.onconnectionstatechange = () => {
-          if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+          if (this.pc !== pc) return;
+          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+            this._rtcOpen = false;
+            this.dc = null;
+            // соединение умерло — к следующему rtcWant хост даст свежий оффер
+            try { pc.close(); } catch {}
+            if (this.pc === pc) this.pc = null;
+          } else if (pc.connectionState === 'disconnected') {
             if (this.dc && this.dc.readyState !== 'open') this.dc = null;
           }
         };
@@ -864,13 +930,25 @@ export class Net {
             if (m && m.t === 's') this._onSnapshot(m);
             else if (m && m.t === 'e' && m.e) this._dispatchEvent(m.e);
             else if (m && m.t === 'state') this._onHostMsg(m);
-            else if (m && m.t === 'pong') this.rtt = Math.max(0, Math.round(performance.now() - m.ts));
+            else if (m && m.t === 'pong') {
+              // ts — наш же локальный штамп из ping; считаем по нему, а не по часам хоста
+              const r = this._pingSentAt ? performance.now() - this._pingSentAt : -1;
+              if (r >= 0 && r < 3000) this.rtt = Math.round(r);
+            }
             else this._onHostMsg(m);
           };
-          dc.onclose = () => { if (this.dc === dc) { this.dc = null; this._rtcOpen = false; } };
+          dc.onclose = () => {
+            if (this.dc !== dc) return;
+            this.dc = null;
+            this._rtcOpen = false;
+            // канал игры умер — pc для него больше не годится; следующий оффер
+            // хоста создаст соединение заново (см. _clientSetupRtc)
+            if (this.pc) { try { this.pc.close(); } catch {} this.pc = null; }
+          };
         };
       }
-      this.mqtt && this.mqtt.publish(roomTopic(this.code, 'c'), { t: 'rtcWant', id: this.id });
+      // молча создаём pc под входящий оффер; rtcWant шлёт tick, пока канал не открыт
+      if (!silent) this.mqtt && this.mqtt.publish(roomTopic(this.code, 'c'), { t: 'rtcWant', id: this.id });
     } finally {
       this._rtcBusy = false;
     }
@@ -881,7 +959,7 @@ export class Net {
     if (this._rtcOpen) return;
     if (this._rtcAnswering) { this._pendingOffer = [sdp, seq]; return; }
     this._rtcSeq = seq || 0;
-    if (!this.pc) this._clientSetupRtc();
+    if (!this.pc) this._clientSetupRtc(true);
     const pc = this.pc;
     if (!pc) return;
     this._rtcAnswering = true;
@@ -890,7 +968,7 @@ export class Net {
       if (pc.signalingState !== 'stable' && pc.signalingState !== 'have-local-offer') {
         try { pc.close(); } catch {}
         this.pc = null; this.dc = null;
-        this._clientSetupRtc();
+        this._clientSetupRtc(true);
         this._pendingOffer = [sdp, seq];
         return;
       }
@@ -1027,10 +1105,22 @@ export class Net {
       anyoneRtc = true;
       try { peer.dc.send(body); } catch {}
     }
-    // 2) MQTT-дубль — только если WebRTC-канал не открыт ни у одного клиента.
-    // Пока канал поднимается (первые секунды матча), снапшоты идут по MQTT;
-    // как только он открыт — весь игровой трафик идёт по DataChannel.
-    if (!anyoneRtc) this.mqtt.publish(roomTopic(this.code, 'h'), s);
+    // 2) MQTT-дубль — только если WebRTC-канал не открыт ни у одного клиента
+    // и это первичный подъём канала (никто из пиров его ещё не открывал).
+    // Оборванный канал восстанавливается через rtcWant/offer, без MQTT-спама
+    // 20 раз в секунду (он сжигает лимит брокера и глушит сам сигналинг).
+    if (!anyoneRtc) {
+      let allHadRtc = this.peers.size > 0;
+      for (const [, peer] of this.peers) if (!peer.everOpened) allHadRtc = false;
+      const now = performance.now();
+      if (allHadRtc || now - (this._mqttSnapT || 0) < 600) {
+        // никому не отправили — не теряем накопленные события до следующего шанса
+        if (ev.length) this._buf = ev.concat(this._buf).slice(-80);
+        return;
+      }
+      this._mqttSnapT = now;
+      this.mqtt.publish(roomTopic(this.code, 'h'), s);
+    }
   }
 
   /** Хост: снапшот конкретному клиенту (при открытии канала). */
@@ -1061,9 +1151,13 @@ export class Net {
     this.snap = null;
     this.snapAt = 0;
     this._joinT = performance.now();
+    this._joinTries = 0;
     this._stateAt = 0;
     this._lostReported = false;
     const m = this._ensureMqtt();
+    // комнату видим в публичном списке — знаем её брокер, садимся туда же
+    const pub = this.publicRooms.get(this.code);
+    if (pub && pub.br != null) m.pinBroker(pub.br);
     m.subscribe(roomTopic(this.code, 'h'));
     this._sendJoin();
     // поднимаем WebRTC-канал заранее, ещё в лобби
@@ -1099,6 +1193,7 @@ export class Net {
     const g = this.game;
     const p = g.player;
     if (!p || !this.inGame) return;
+    if (!this.dc || this.dc.readyState !== 'open') return;
     const inp = p.input;
     const m = {
       t: 'i',
@@ -1116,8 +1211,7 @@ export class Net {
     if (g._netReload) { m.rl = 1; g._netReload = false; inp.reload = false; }
     if (g._netSlot) { m.sl = g._netSlot; g._netSlot = 0; }
     if (g._netNade) { m.nd = g._netNade; g._netNade = null; p.grenadePending = null; }
-    if (this.dc && this.dc.readyState === 'open') { this.dc.send(JSON.stringify(m)); return; }
-    if (this.mqtt) this.mqtt.publish(roomTopic(this.code, 'c'), m);
+    try { this.dc.send(JSON.stringify(m)); } catch {}
   }
 
   _onHostMsg(m) {
@@ -1126,6 +1220,8 @@ export class Net {
     if (m.t === 'state') {
       this.roomInfo = m;
       this._stateAt = performance.now();
+      // закрепляемся на брокере хоста (если уже на нём — no-op)
+      if (m.br != null && this.mqtt) this.mqtt.pinBroker(m.br);
       if (m.status === 'playing' && !this.inGame) {
         // матч начался: просим у хоста снапшот вне очереди, чтобы не ждать 50 мс
         this.mqtt && this.mqtt.publish(roomTopic(this.code, 'c'), { t: 'want', id: this.id });
@@ -1137,7 +1233,7 @@ export class Net {
       if (this.ev.onDeny) this.ev.onDeny(why);
     } else if (m.t === 'pong') {
       // по MQTT pong может прийти с опозданием на секунды (очередь брокера) — не врём в HUD
-      const r = performance.now() - m.ts;
+      const r = this._pingSentAt ? performance.now() - this._pingSentAt : -1;
       if (r >= 0 && r < 3000) this.rtt = Math.round(r);
     } else if (m.t === 'e') {
       if (m.to === this.id && m.e) this._dispatchEvent(m.e);
@@ -1199,6 +1295,21 @@ export class Net {
   _dispatchEvent(e) {
     if (!e) return;
     if (e.to && e.to !== this.id) return;
+    if (e.type === 'killAny' && (e.killerId || e.victimId)) {
+      // киллфид: «ТЫ» — только тот, чей это клиент; локальный паун хоста в
+      // ростере тоже назван «ТЫ», поэтому для не-себя подставляем ник хоста
+      const meId = this.id;
+      const hostName = (this.roomInfo && this.roomInfo.hostName) || (this.room && this.room.hostName) || 'ХОСТ';
+      const nm = (id, name) => {
+        if (id && id === meId) return 'ТЫ';
+        if (name === 'ТЫ') return hostName;
+        return name;
+      };
+      e.killer = nm(e.killerId, e.killer);
+      e.victim = nm(e.victimId, e.victim);
+      e.killerIsPlayer = !!e.killerId && e.killerId === meId;
+      e.victimIsPlayer = !!e.victimId && e.victimId === meId;
+    }
     if (e.type === 'fxShot') { this._fxShot(e); return; }
     if (e.type === 'fxNade') { this._fxNade(e); return; }
     if (e.type === 'fxBoom') {
@@ -1213,12 +1324,31 @@ export class Net {
   _fxShot(e) {
     const g = this.game;
     const p = g.pawns[e.p];
-    if (!p || p === g.player) return;
+    if (!p) return;
     const muzzle = new THREE.Vector3(e.mx, e.my, e.mz);
     const dir = new THREE.Vector3(e.dx, e.dy, e.dz);
     g.effects.muzzleFlash(muzzle, dir, e.sl === 'primary' ? 1.2 : 0.8);
     g.effects.tracer(muzzle, new THREE.Vector3(e.hx, e.hy, e.hz), 0.055, 0.9);
     const me = g.player;
+    if (p === me) {
+      // Свой выстрел, посчитанный хостом: у клиента сам он не стреляет, поэтому
+      // звук, вспышку на экране, отдачу и разброс предсказываем здесь — иначе
+      // клиент стреляет «немо», а прицел/пули не поднимаются (хост-то отдачу считает).
+      const w = WEAPONS[e.w] || WEAPONS.knife;
+      const k = w.kick || 1;
+      g.audio.seed(1, w);
+      g.cameraShake = Math.min(0.8, (g.cameraShake || 0) + k * 0.06);
+      g._fovKick = Math.min(5, (g._fovKick || 0) + k * 0.9);
+      p._burst = (p._burst || 0) + 1;
+      const b = p._burst;
+      p.recoil.y += k * (0.0075 + Math.min(0.0065, b * 0.0009));
+      p.recoil.x += k * (Math.sin(b * 0.7 + 0.4) * 0.0042 + (Math.random() * 2 - 1) * 0.0024);
+      p.spreadHeat = Math.min(3, p.spreadHeat + k * 0.55);
+      p.f.recoilT = 0.16;
+      if (g._recoilViewModel) g._recoilViewModel(p);
+      g.onEvent({ type: 'shot', kick: k, slot: w.slot });
+      return;
+    }
     if (me && g.map) {
       const d = muzzle.distanceTo(me.eye);
       if (d < 40) {
@@ -1261,7 +1391,8 @@ export class Net {
         if (this.room.public && now - this._annT > 2000) { this._annT = now; this._publishAnnounce(); }
       } else if (this.room.status === 'playing') {
         if (now - this._snapT >= 50) { this._snapT = now; this._sendSnapshot(); }
-        if (this.room.public && now - this._annT > 2000) { this._annT = now; this._publishAnnounce(); }
+        // в игре публичный анонс не нужен: он лишь жёг лимит брокера (и ронял
+        // сигналинг восстановления канала). Лобби-список и так чистится по TTL.
       }
       return;
     }
@@ -1276,20 +1407,36 @@ export class Net {
         // ждём ответ хоста; если тишина — повторяем join
         const hasMe = this.roomInfo && this.roomInfo.players && this.roomInfo.players.some((p) => p.id === this.id);
         if (!hasMe) {
-          if (now - this._joinT > 1500) { this._joinT = now; this._sendJoin(); }
-          if (now - this._stateAt > 6000) {
+          if (now - this._joinT > 1500) {
+            this._joinT = now;
+            this._joinTries = (this._joinTries || 0) + 1;
+            // если хост не отвечает — возможно, он на другом брокере: пробуем пересесть
+            if (this._joinTries % 3 === 0 && this.mqtt && this.mqtt.pinnedBroker == null) {
+              this.mqtt.useBroker((this.mqtt.brokerIdx + 1) % BROKERS.length);
+            }
+            this._sendJoin();
+          }
+          if (now - this._stateAt > 9000) {
             this._status('Лобби не отвечает. Проверь код — или хост закрыл комнату.', 'err');
           }
         } else if (now - this._stateAt > 8000 && !this._rtcOpen) {
           this._status('Хост не отвечает…', 'warn');
         }
-      } else {
-        if (now - this._inT >= 33) { this._inT = now; this._sendInput(); }
-        if (now - this._pingT > 1000) {
-          this._pingT = now;
-          const ping = { t: 'ping', ts: now };
-          if (this.dc && this.dc.readyState === 'open') { try { this.dc.send(JSON.stringify(ping)); } catch {} }
-          else if (this.mqtt) this.mqtt.publish(roomTopic(this.code, 'c'), { ...ping, id: this.id });
+      }
+      // в игре: если dc закрыт или pc нет — восстанавливаем канал (rtcWant раз в 2.5 с)
+      if (this.inGame && !this._rtcOpen && (!this.pc || !this.dc)) this._clientSetupRtc(true);
+      {
+        // Ввод — ТОЛЬКО по DataChannel. По MQTT 30 пакетов/с мгновенно сжигали
+        // лимит брокера (ротация каждые ~0.3 с), и rtcWant/offer терялись —
+        // оборванный канал не мог восстановиться. Пока dc закрыт, клиент
+        // предсказывает движение локально и ждёт новый оффер.
+        if (this.dc && this.dc.readyState === 'open') {
+          if (now - this._inT >= 33) { this._inT = now; this._sendInput(); }
+          if (now - this._pingT > 1000) {
+            this._pingT = now;
+            this._pingSentAt = now;
+            try { this.dc.send(JSON.stringify({ t: 'ping', ts: now })); } catch {}
+          }
         }
         if (this.snapAt && now - this.snapAt > 5000 && !this._lostReported) {
           this._lostReported = true;
@@ -1335,6 +1482,8 @@ export class Net {
     this.pc = null; this.dc = null;
     this._rtcOpen = false; this._rtcAnswering = false; this._pendingOffer = null;
     this._rtcSeq = 0; this._rtcWantT = 0; this._rtcBusy = false;
+    // закрепление брокера снимаем при выходе из комнаты: в лобби снова можно менять брокер
+    if (this.mqtt) this.mqtt.pinnedBroker = null;
     this.role = null;
     this.code = null;
     this.room = null;
@@ -1358,9 +1507,14 @@ export class Net {
     try { m = JSON.parse(text); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (topic === LOBBY_TOPIC) {
-      if (m.t !== 'pub' || !m.code || m.code === this.code) return;
+      if (m.t !== 'pub' || !m.code) return;
+      if (m.code === this.code) {
+        // анонс нашей же комнаты: если мы клиент и ещё не закрепились — сесть на брокер хоста
+        if (this.role === 'client' && m.br != null && this.mqtt && this.mqtt.pinnedBroker == null) this.mqtt.pinBroker(m.br);
+        return;
+      }
       const prev = this.publicRooms.get(m.code);
-      const rec = { code: m.code, host: m.host || '', map: m.map || 'dust2', size: m.size || 5, humans: m.humans || 1, max: m.max || 10, status: m.status || 'lobby', seen: performance.now() };
+      const rec = { code: m.code, host: m.host || '', map: m.map || 'dust2', size: m.size || 5, humans: m.humans || 1, max: m.max || 10, status: m.status || 'lobby', br: m.br || 0, seen: performance.now() };
       const changed = !prev || prev.humans !== rec.humans || prev.status !== rec.status || prev.host !== rec.host || prev.map !== rec.map || prev.size !== rec.size;
       this.publicRooms.set(m.code, rec);
       if (changed && this.ev.onRooms) this.ev.onRooms([...this.publicRooms.values()]);

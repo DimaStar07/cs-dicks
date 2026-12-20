@@ -154,12 +154,14 @@ function handleEvent(e) {
     case 'matchEnd': {
       closeBuy();
       game.releaseLock();
+      const draw = e.winner !== 't' && e.winner !== 'ct';
       const won = (e.winner === 't' && game.match.team === 't') || (e.winner === 'ct' && game.match.team === 'ct');
-      $('end-title').textContent = won ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ';
-      $('end-title').className = 'end-title ' + (won ? 'win' : 'lose');
+      $('end-title').textContent = draw ? 'НИЧЬЯ' : won ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ';
+      $('end-title').className = 'end-title ' + (draw ? '' : won ? 'win' : 'lose');
       $('end-score').textContent = `${e.scoreT} : ${e.scoreCT}`;
-      const K = 13;
-      $('end-detail').textContent = `${game.mapDef.name} · ${e.winner === 't' ? 'ТЕРРОРИСТЫ' : 'СПЕЦНАЗ'} ВЗЯЛИ МАТЧ`;
+      $('end-detail').textContent = draw
+        ? `${game.mapDef.name} · НИЧЬЯ`
+        : `${game.mapDef.name} · ${e.winner === 't' ? 'ТЕРРОРИСТЫ' : 'СПЕЦНАЗ'} ВЗЯЛИ МАТЧ`;
       // итоговая статистика игрока
       const st = $('end-stats');
       if (st && game.player) {
@@ -219,6 +221,7 @@ function handleEvent(e) {
 }
 
 // ------------------------------------------------------------------ клавиши
+let tabHeld = false;
 function handleKey(code) {
   if (!ui.loaded) return;
   if (code === 'KeyB') {
@@ -230,6 +233,9 @@ function handleKey(code) {
     if (game.mode === 'playing') togglePause();
   }
   if (code === 'Tab') {
+    // автоповтор keydown не должен мигать таблицей
+    if (tabHeld) return;
+    tabHeld = true;
     $('scoreboard').classList.toggle('show');
     renderScoreboard();
   }
@@ -247,7 +253,14 @@ function handleKey(code) {
   }
 }
 window.addEventListener('keyup', (e) => {
-  if (e.code === 'Tab') $('scoreboard').classList.remove('show');
+  if (e.code === 'Tab') {
+    tabHeld = false;
+    $('scoreboard').classList.remove('show');
+  }
+});
+window.addEventListener('blur', () => {
+  tabHeld = false;
+  $('scoreboard').classList.remove('show');
 });
 
 // ------------------------------------------------------------------ HUD
@@ -292,6 +305,7 @@ function handleState(s) {
     timer.textContent = `${mm}:${String(ss).padStart(2, '0')}`;
     timer.classList.toggle('low', s.phase === 'live' && t < 20);
     $('bomb-status').textContent = s.bomb && s.bomb.dropped ? 'БОМБА' : '';
+    $('bomb-status').style.color = '';
   }
 
   // живые
@@ -651,8 +665,15 @@ function openBuy() {
   game.releaseLock();
 }
 function closeBuy() {
+  const wasOpen = $('buy').classList.contains('show');
   buyOpen = false;
   $('buy').classList.remove('show');
+  // закрытие закупки B/Esc возвращает захват мыши, но не в онлайне-лобби
+  // (матч ещё не идёт) — только когда идёт закупка живого матча
+  if (wasOpen && game.mode === 'playing' && game.match && game.match.phase === 'buy' &&
+      !(net && net.active && !net.inGame)) {
+    game.requestLock();
+  }
 }
 $('buy-close').addEventListener('click', (e) => {
   e.stopPropagation();
@@ -729,7 +750,7 @@ function refreshBuy() {
     const owned =
       (w && w.slot === 'primary' && p.primary === key) ||
       (w && w.slot === 'secondary' && p.secondary === key) ||
-      (w && w.slot === 'grenade' && (p.grenades[key] || 0) > 0) ||
+      (w && w.slot === 'grenade' && (p.grenades[key] || 0) >= (w.maxCarry || 1)) ||
       (key === 'armor' && p.armor > 0) ||
       (key === 'armorhelmet' && p.helmet) ||
       (key === 'defuser' && p.defuser);
@@ -808,16 +829,35 @@ function doBuy(key, idx) {
 $('buy').addEventListener('mousedown', (e) => e.stopPropagation());
 
 // ------------------------------------------------------------------ пауза
+// Синхронизация слайдеров паузы (#p-sens/#p-vol) и титульных (#opt-sens/#opt-vol)
+// с game.settings — чтобы правки из паузы не терялись при возврате в меню/старте.
+function syncSettingsSliders() {
+  const sens = game.settings.sens;
+  const vol = game.settings.volume;
+  const optsSens = $('opt-sens'), optsSensV = $('opt-sens-v');
+  if (optsSens) { optsSens.value = sens; if (optsSensV) optsSensV.textContent = (+sens).toFixed(2); }
+  const optsVol = $('opt-vol'), optsVolV = $('opt-vol-v');
+  if (optsVol) { optsVol.value = vol; if (optsVolV) optsVolV.textContent = Math.round(+vol * 100); }
+  const pSens = $('p-sens'), pVol = $('p-vol');
+  if (pSens) pSens.value = sens;
+  if (pVol) pVol.value = vol;
+  ui.sens = sens;
+  ui.vol = vol;
+}
 function togglePause() {
+  if (net && net.active) {
+    showKillToast('Пауза недоступна в онлайне');
+    return;
+  }
   if (game.mode === 'playing') {
     game.mode = 'paused';
     game.releaseLock();
     showScreen('pause');
-    $('p-sens').value = game.settings.sens;
-    $('p-vol').value = game.settings.volume;
+    syncSettingsSliders();
     $('hud').classList.remove('show');
   } else if (game.mode === 'paused') {
     game.mode = 'playing';
+    syncSettingsSliders();
     showScreen(null);
     $('hud').classList.add('show');
     game.requestLock();
@@ -825,9 +865,19 @@ function togglePause() {
 }
 $('btn-resume').addEventListener('click', togglePause);
 $('btn-restart').addEventListener('click', () => {
+  if (net && net.active) {
+    showKillToast('В онлайне перезапуск — через лобби');
+    return;
+  }
+  resetBuyState();
+  feedClear();
   game.mode = 'idle';
   showScreen(null);
   $('hud').classList.add('show');
+  game.settings.sens = +$('opt-sens').value;
+  game.settings.fov = +$('opt-fov').value;
+  game.settings.volume = +$('opt-vol').value;
+  if (game.audio.master) game.audio.master.gain.value = game.settings.volume;
   game.startMatch({ team: ui.team, botCount: ui.size - 1, difficulty: ui.difficulty, mapId: ui.mapId });
   game.requestLock();
 });
@@ -845,17 +895,23 @@ $('btn-again').addEventListener('click', () => {
   if (net && net.active) {
     if (net.role === 'host' && net.room) {
       // хост перезапускает матч для всех
+      resetBuyState();
+      feedClear();
+      hideEndScreen();
       showScreen(null);
       $('hud').classList.add('show');
       net.hostRematch();
       game.requestLock();
+    } else if (game.netClient) {
+      // клиент: рематч запустит хост снапшотом — экран не прячем
+      showKillToast('Ждём хоста…');
     } else {
-      // клиент: ждём, пока хост начнёт новый матч
-      showCenter('ЖДЁМ ХОСТА', 'новый матч начнётся автоматически', false, 1.2);
-      hideEndScreen();
+      showKillToast('Ждём хоста…');
     }
     return;
   }
+  resetBuyState();
+  feedClear();
   showScreen(null);
   $('hud').classList.add('show');
   game.startMatch({ team: ui.team, botCount: ui.size - 1, difficulty: ui.difficulty, mapId: ui.mapId });
@@ -865,16 +921,28 @@ $('btn-again').addEventListener('click', () => {
 function hideEndScreen() {
   $('end').classList.remove('show');
 }
-$('p-sens').addEventListener('input', (e) => { game.settings.sens = +e.target.value; });
+$('p-sens').addEventListener('input', (e) => {
+  game.settings.sens = +e.target.value;
+  syncSettingsSliders();
+});
 $('p-vol').addEventListener('input', (e) => {
   game.settings.volume = +e.target.value;
   if (game.audio.master) game.audio.master.gain.value = game.settings.volume;
+  syncSettingsSliders();
 });
 
 function toMenu() {
   game.mode = 'idle';
   game.releaseLock();
   game.clearEntities?.();
+  syncSettingsSliders();
+  ui.loaded = false;
+  $('scoreboard').classList.remove('show');
+  tabHeld = false;
+  resetBuyState();
+  if (game.mode === 'paused') game.mode = 'idle';
+  const pauseScreen = $('pause');
+  if (pauseScreen) pauseScreen.classList.remove('show');
   showScreen('title');
   $('hud').classList.remove('show');
   closeBuy();
@@ -918,11 +986,15 @@ function initLobby() {
       },
       onClosed: () => {
         showCenter('ХОСТ ЗАКРЫЛ КОМНАТУ', '', false, 2.4);
+        closeBuy();
+        game.releaseLock();
+        game.clearEntities?.();
+        hideEndScreen();
         ui.loaded = false;
         game.mode = 'idle';
         game.netClient = false;
+        $('scoreboard').classList.remove('show');
         $('hud').classList.remove('show');
-        $('end').classList.remove('show');
         showScreen('title');
         showLobbyPane('home');
       },
@@ -994,7 +1066,9 @@ function initLobby() {
     $('room-copy').addEventListener('click', () => copyRoomLink());
     $('btn-room-start').addEventListener('click', () => {
       if (!net || net.role !== 'host') return;
-      if (!net.hostStartMatch()) return;
+      if (!net.hostStartMatch()) {
+        setLobbyStatus('Не удалось начать — проверь соединение.', 'err');
+      }
     });
     $('btn-room-leave').addEventListener('click', () => leaveRoom(true));
     $('lobby-players').addEventListener('click', (e) => {
@@ -1089,7 +1163,7 @@ function showRoom(code) {
 
 function paintRoomEmpty(code) {
   $('room-code').textContent = code || '—';
-  $('room-link').textContent = roomLink(code || '');
+  $('room-link').textContent = code ? roomLink(code) : '';
   $('room-count').textContent = '…';
   $('room-wait').textContent = 'Подключение к комнате…';
   const nick = ($('lobby-nick').value || '').trim() || 'БОЕЦ';
@@ -1138,7 +1212,7 @@ function renderRoom(st) {
   $('lobby-players').innerHTML = players.map((p) => {
     const team = p.team === 't' ? 't' : p.team === 'ct' ? 'ct' : 'auto';
     const teamLbl = team === 't' ? 'T' : team === 'ct' ? 'CT' : 'АВТО';
-    const canChange = p.id === meId;
+    const canChange = p.id === meId && !isHost && !!(net && net.role === 'client');
     const btns = canChange
       ? `<span class="rr-team">
            <button data-act="team" data-team="t" class="${team === 't' ? 'sel' : ''}">T</button>
@@ -1157,7 +1231,11 @@ function renderRoom(st) {
 function renderPublicRooms(rooms) {
   const el = $('lobby-rooms');
   if (!el) return;
-  const list = (rooms || []).filter((r) => r.code !== (net && net.code)).sort((a, b) => (a.status === 'lobby' ? 0 : 1) - (b.status === 'lobby' ? 0 : 1) || a.humans - b.humans);
+  const now = performance.now();
+  const list = (rooms || [])
+    .filter((r) => r.code !== (net && net.code))
+    .filter((r) => !(r.seen && now - r.seen > 9000))
+    .sort((a, b) => (a.status === 'lobby' ? 0 : 1) - (b.status === 'lobby' ? 0 : 1) || a.humans - b.humans);
   $('lobby-rooms-n').textContent = list.length;
   if (!list.length) {
     el.innerHTML = '<div class="lobby-empty">Пока никого. Создай свою комнату — она появится здесь у всех.</div>';
@@ -1177,6 +1255,10 @@ function renderPublicRooms(rooms) {
 
 function copyRoomLink() {
   const link = $('room-link').textContent;
+  if (!link || !$('room-code').textContent || $('room-code').textContent === '—') {
+    setLobbyStatus('Код ещё не получен.', 'warn');
+    return;
+  }
   const done = () => setLobbyStatus('Ссылка скопирована: ' + link, 'ok');
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(link).then(done).catch(() => fallbackCopy(link, done));
@@ -1198,9 +1280,9 @@ function leaveRoom(toHome) {
     showLobbyPane('home');
     setLobbyStatus('Ты вышел из комнаты.', '');
   }
-  if (ui.loaded && game.netClient) {
-    // вышли из онлайн-матча — в меню
-    toMenu();
+  if (!game.netClient) {
+    // хост (в т.ч. посреди матча) и соло: останавливаем матч и выходим на титул
+    if (ui.loaded || game.match || game.mode !== 'idle') toMenu();
   }
 }
 $('lobby-close').addEventListener('click', () => {
@@ -1210,7 +1292,7 @@ $('lobby-close').addEventListener('click', () => {
   } else if (net && net.active) {
     leaveRoom(true);
   }
-  showScreen('title');
+  if (!(net && net.active)) showScreen('title');
 });
 
 // ------------------------------------------------------------------ клик-лок

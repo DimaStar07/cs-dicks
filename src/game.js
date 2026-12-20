@@ -929,7 +929,8 @@ export class Game {
       p.alive = !!(flags & 1);
       p.reloading = a[7] || 0;
       p.scoped = (flags & 2) ? 1 : 0;
-      p.blind = (flags & 4) ? 10 : 0;
+      // слепота: реальная длительность в снапшоте (a[18], см. makeSnapshot)
+      p.blind = (flags & 4) ? (a[18] != null ? a[18] : 10) : 0;
       p.input.aimFocus = !!(flags & 8);
       p.input.crouch = !!(flags & 16);
       p.f.hasDefuser = !!(flags & 32);
@@ -939,7 +940,9 @@ export class Game {
       if (p.f.hp !== a[5] && a[5] < p.f.hp && !p.remote && p !== this.player) p.f.hitFlash = 0.16;
       p.f.hp = a[5];
       p.f.armor = a[6] || 0;
-      p.f.helmet = !!p.f.helmet;
+      // шлем и потраченная броня — в снапшоте: флаги биты 256 (шлем) и 512 (armor в a[19])
+      p.f.helmet = !!(flags & 256);
+      if (a[19] != null) p.armor = a[19];
       // инвентарь (стволы/пистолет/гранаты) — из снапшота
       const inv = s.inv && s.inv[i];
       if (inv) {
@@ -1107,6 +1110,7 @@ export class Game {
       if (p.f.hasDefuser) f |= 32;
       if (p.f.hasBomb) f |= 64;
       if (p.plantProgress > 0.01) f |= 128;
+      if (p.f.helmet) f |= 256;
       return f;
     };
     const b = this.bomb;
@@ -1131,6 +1135,7 @@ export class Game {
         p.weapon.mag ? (p.f.ammo[p.weaponKey] || 0) : null,
         p.weapon.mag ? (p.f.ammo[p.weaponKey + ':reserve'] || 0) : 0,
         +p.f.crouch.toFixed(2), p.f.hasBomb ? 1 : 0,
+        +p.blind.toFixed(1), p.armor, // [18] слепота (сек), [19] купленная броня
       ]),
       pk: (this.pickupQueue || []).map((it) => [it.key, +it.pos.x.toFixed(2), +it.pos.z.toFixed(2)]),
       // клиенту: его основное/пистолет/гранаты (у клиента нет своего инвентаря)
@@ -1401,8 +1406,9 @@ export class Game {
       }
       // прогресс закладки/разминирования для HUD клиента (само действие исполняет хост)
       if (pred && pred.alive) this._clientUseProgress(pred, dt);
-      // затухание отдачи/разброса прицела у себя
+      // затухание отдачи/разброса прицела у себя (и сброс серии, как у хоста)
       if (pred) {
+        if (!pred.input.fire) pred._burst = 0;
         pred.recoil.x *= Math.max(0, 1 - dt * 5.0);
         pred.recoil.y *= Math.max(0, 1 - dt * 7.5);
         pred.spreadHeat = Math.max(0, pred.spreadHeat - dt * (pred.input.fire ? 1.1 : 2.6));
@@ -1769,7 +1775,7 @@ export class Game {
   // ---------------------------------------------------------------- оружие
   _updatePawnWeapon(p, dt) {
     const f = p.f;
-    if (!p.input.fire) p._burst = 0;
+    if (!p.input.fire) { p._burst = 0; p._firePrevDown = false; }
     p.spreadHeat = Math.max(0, p.spreadHeat - dt * (p.input.fire ? 1.1 : 2.6));
     p.recoil.x *= Math.max(0, 1 - dt * 5.0);
     p.recoil.y *= Math.max(0, 1 - dt * 7.5);
@@ -1802,7 +1808,7 @@ export class Game {
         p.scoped = p.scoped > 0 ? 0 : 1;
       }
       p._altPrev = p.input.alt;
-    } else p.scoped = 0;
+    } else if (!p.remote) p.scoped = 0; // у удалённого прицел приходит из ввода клиента
 
     if (!p.input.fire || p.switchCd > 0 || p.grenadePending) return;
     const w = p.weapon;
@@ -1815,6 +1821,14 @@ export class Game {
       }
     }
     if (p.fireCd > 0) return;
+    // полуавтоматы (пистолеты, дробовики, снайперки): один выстрел на нажатие,
+    // а не очередь при зажатой ЛКМ
+    if (!w.auto) {
+      if (p._firePrevDown) return;
+      p._firePrevDown = true;
+    } else {
+      p._firePrevDown = true;
+    }
     const rate = w.rate || 0.5;
     // переносим остаток в следующий выстрел, чтобы темп не «плыл» на низком FPS
     p.fireCd = rate + Math.min(0, p.fireCd);
@@ -1901,9 +1915,10 @@ export class Game {
         });
       }
     }
-    // на хосте в онлайне вспышку/звук «сейчас» делаем только для своего игрока;
-    // для удалённых людей звук и вспышку получают клиенты из fxShot
-    if (p === this.player) {
+    // Отдача и разброс: у своего игрока и у удалённых людей-клиентов на хосте.
+    // Раньше блок был только для p === this.player, и у клиентов пули летели
+    // строго по прицелу без подъёма и разброса (хост — авторитет выстрелов).
+    if (p === this.player || p.remote) {
       // отдача: первые выстрелы вверх, дальше вверх-влево/вправо (как паттерн CS)
       p._burst = (p._burst || 0) + 1;
       const b = p._burst;
@@ -1911,7 +1926,7 @@ export class Game {
       p.recoil.y += k * (0.0075 + Math.min(0.0065, b * 0.0009));
       p.recoil.x += k * (Math.sin(b * 0.7 + 0.4) * 0.0042 + rand(-1, 1) * 0.0024);
       p.spreadHeat = Math.min(3, p.spreadHeat + k * 0.55);
-      if (hitAny) {
+      if (p === this.player && hitAny) {
         this.onEvent({ type: 'hitmark' });
         // звук попадания в тело — раньше его не было совсем, поэтому
         // игрок не понимал, попал он или нет
@@ -2072,6 +2087,8 @@ export class Game {
   _damage(target, dmg, attacker, weaponKey, head, zone = 'chest') {
     if (!target.alive) return;
     const w = WEAPONS[weaponKey] || { armorPen: 0.6, headMul: 4.0 };
+    // шум выстрела: боты рядом (в т.ч. вне конуса зрения) на секунду настораживаются
+    if (weaponKey !== 'knife' && weaponKey !== 'he' && weaponKey !== 'molotov') this.lastShotT = this.time;
     let d = dmg;
     // ---- зоны попадания CS2 ----
     if (head) d *= (w.headMul || 4.0);
@@ -2094,6 +2111,9 @@ export class Game {
         d = afterArmor;
       }
     }
+    // потраченная броня остаётся потраченной: переносим в p.armor, иначе
+    // следующий раунд бесплатно восстанавливал 100 брони
+    target.armor = Math.max(0, Math.round(target.f.armor));
     target.f.hp -= d;
     target.f.hitFlash = 0.16;
     target.lastDamageFrom = attacker;
@@ -2147,6 +2167,10 @@ export class Game {
     const isHost = !!(this.net && this.net.role === 'host');
     const wName = wAll ? wAll.name : weaponKey;
     const reward = wAll && wAll.killReward != null ? wAll.killReward : 300;
+    // имена для сети: локальный паун хоста назван «ТЫ» — клиентам его имя не подходит
+    const netName = (p, fallback) => (p === this.player && online && isHost ? ((this.net && this.net.name) || 'ХОСТ') : (p ? p.name : fallback));
+    const killerDisp = netName(attacker, 'мир');
+    const victimDisp = netName(target, 'враг');
     this.onEvent({
       type: 'killAny',
       killer: attacker ? attacker.name : 'мир',
@@ -2155,15 +2179,18 @@ export class Game {
       head,
       killerIsPlayer: attacker === this.player,
       victimIsPlayer: target === this.player,
+      // сетевые id участников: клиенты по ним сами решают, кто из них «ТЫ» в киллфиде
+      killerId: attacker && attacker.remote ? attacker.netId : (attacker === this.player && online && isHost ? (this.net && this.net.id) || null : null),
+      victimId: target && target.remote ? target.netId : (target === this.player && online && isHost ? (this.net && this.net.id) || null : null),
     });
     if (online && isHost && this.net) {
       // клиентам — персональные награды: убийце «kill»+деньги, жертве «death»
       for (const p of [attacker, target]) {
         if (p && p.remote && p.netId) {
           if (p === attacker) {
-            this.net.sendTo(p.netId, { type: 'kill', name: target.name, weapon: wName, head, reward });
+            this.net.sendTo(p.netId, { type: 'kill', name: victimDisp, weapon: wName, head, reward });
           } else if (p === target) {
-            this.net.sendTo(p.netId, { type: 'death', killer: attacker ? attacker.name : 'мир' });
+            this.net.sendTo(p.netId, { type: 'death', killer: killerDisp });
           }
         }
       }
@@ -2178,7 +2205,7 @@ export class Game {
       this.player.money = clamp(this.player.money + reward, 0, 16000);
     } else if (target === this.player) {
       this.audio.death();
-      this.onEvent({ type: 'death', killer: attacker ? attacker.name : 'мир' });
+      this.onEvent({ type: 'death', killer: killerDisp });
       // спектатор за союзника
       const mate = this.pawns.find((p) => p.team === this.player.team && p.alive && !p.isBot) ||
         this.pawns.find((p) => p.team === this.player.team && p.alive);
@@ -2386,11 +2413,12 @@ export class Game {
 
   plantBomb(p, site) {
     const b = this.bomb;
+    if (b.state !== 'carried') return;
     b.state = 'planted';
     b.timer = ROUND.bomb;
     b.plantedAt = this.time;
     b.site = site;
-    b.carrier.f.hasBomb = false;
+    for (const q of this.pawns) if (b.carrier === q || p === q) q.f.hasBomb = false;
     b.carrier = null;
     p.f.hasBomb = false;
     b.pos.copy(p.pos);
@@ -2443,7 +2471,8 @@ export class Game {
         g.pos.y = 0.08;
         g.vel.y *= -0.42;
         g.vel.x *= 0.72; g.vel.z *= 0.72;
-        if (g.cfg.type === 'molotov') { g.vel.set(0, 0, 0); }
+        // молотов разбивается о землю (а не взрывается в воздухе по таймеру)
+        if (g.cfg.type === 'molotov') { g.fuse = Math.min(g.fuse, 0); }
       }
       if (g.mesh) g.mesh.position.copy(g.pos);
       if (g.fuse <= 0) {
@@ -2514,7 +2543,8 @@ export class Game {
         if (d > c.radius) continue;
         // не бьёт через стену
         if (!this.map.grid.lineOfSight(g.pos.x, g.pos.z, p.pos.x, p.pos.z) && d > 1.5) continue;
-        const dmg = c.damage * (1 - d / c.radius) * 0.85;
+        // в эпицентре — ~98 (таблица CS2), к краю радиуса линейно к нулю
+        const dmg = c.damage * Math.max(0, 1 - d / c.radius) * 0.98;
         this._damage(p, dmg, g.owner, 'he', false);
       }
     } else if (c.type === 'flash') {
