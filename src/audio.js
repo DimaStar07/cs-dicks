@@ -259,6 +259,16 @@ export class AudioFX {
     this._tone({ type: 'triangle', f0: 880, f1: 1320, dur: 0.12, peak: 0.14, delay: 0.02 });
   }
 
+  // звон разбитого стекла: резкий шумовой всплеск + россыпь «дзинь»
+  glassBreak(vol = 1) {
+    this._noiseHit({ dur: 0.26, peak: 0.2 * vol, freq: 3600, q: 1.3, sweep: 1500, attack: 0.001 });
+    this._noiseHit({ dur: 0.45, peak: 0.09 * vol, freq: 5400, q: 2.4, type: 'highpass', delay: 0.03 });
+    for (let i = 0; i < 4; i++) {
+      const f = 2300 + Math.random() * 2600;
+      this._tone({ type: 'triangle', f0: f, f1: f * 0.8, dur: 0.09 + Math.random() * 0.1, peak: 0.045 * vol, delay: 0.02 + i * 0.035 + Math.random() * 0.02 });
+    }
+  }
+
   hurt() {
     this._tone({ type: 'sawtooth', f0: 160, f1: 65, dur: 0.22, peak: 0.2 });
     this._noiseHit({ dur: 0.14, peak: 0.14, freq: 550, q: 0.7, type: 'lowpass', sweep: 130 });

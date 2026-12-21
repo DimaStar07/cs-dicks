@@ -251,6 +251,9 @@ class FighterPawn {
     const oldView = this.viewModel;
     const g = buildWorldWeapon(this.weaponKey);
     this.f.setWeaponModel(g);
+    // вид оружия для позы рук: rifle (любое длинное) / pistol / knife / grenade (см. Fighter.syncVisual)
+    const ws = WEAPONS[this.weaponKey] && WEAPONS[this.weaponKey].slot;
+    this.f.weaponKind = ws === 'primary' ? 'rifle' : ws === 'knife' ? 'knife' : ws === 'grenade' ? 'grenade' : 'pistol';
     // вьюмодель нужна только игроку: ботам она не рендерится, а раньше
     // создавалась каждому и висела в памяти (основная причина роста счётчика)
     if (this === this.game.player) {
@@ -830,10 +833,14 @@ export class Game {
   applyClientSnapshot(s) {
     const m = this.match;
     if (!m) return;
+    // стекло: массив разбитых id (синхронизация с хостом; отсутствует, если всё цело)
+    if (this.map && this.map.syncGlass) this.map.syncGlass(s.gl || []);
     if (this._lastSnapRound !== s.rd) {
       const first = this._lastSnapRound === -1;
       this._lastSnapRound = s.rd;
       if (!first) {
+        // новый раунд: стёкла восстанавливаются
+        if (this.map && this.map.restoreGlass) this.map.restoreGlass();
         // начало нового раунда у клиента: та же чистка, что и в startRound
         for (const p of this.pawns) { p.roundDead = false; p.plantProgress = 0; p.defuseProgress = 0; p.reloading = 0; p.switchCd = 0; p.recoil.x = 0; p.recoil.y = 0; p.spreadHeat = 0; }
         for (const pr of this.projectiles) {
@@ -1148,6 +1155,8 @@ export class Game {
         +p.blind.toFixed(1), p.armor, // [18] слепота (сек), [19] купленная броня
       ]),
       pk: (this.pickupQueue || []).map((it) => [it.key, +it.pos.x.toFixed(2), +it.pos.z.toFixed(2)]),
+      // разбитые стёкла (id) — клиентам для синхронизации; пусто → не шлём лишнего
+      gl: (this.map && this.map.brokenGlassIds && this.map.brokenGlassIds().length) ? this.map.brokenGlassIds() : undefined,
       // клиенту: его основное/пистолет/гранаты (у клиента нет своего инвентаря)
       inv: this.pawns.map((p) => [p.primary || '', p.secondary || '', p.defuser ? 1 : 0, p.grenades || {}]),
     };
@@ -1281,6 +1290,8 @@ export class Game {
     this.effects.clear();
     this.smokes.length = 0;
     this.decoys.length = 0;
+    // стёкла восстанавливаются к началу раунда
+    if (this.map && this.map.restoreGlass) this.map.restoreGlass();
     // выпавшее за прошлый раунд оружие убираем вместе с мешами
     if (this.pickupQueue) {
       for (const it of this.pickupQueue) {
@@ -1747,6 +1758,9 @@ export class Game {
     this.map.grid.collide(f.pos, f.radius);
     for (const c of this.map.colliders) {
       if (c.h == null) continue;
+      if (c.glass && c.broken) continue; // разбитая переборка проходима
+      if (c.noWalk) continue; // верх окна: не толкаем, он и так над головой
+      if (c.y0 && f.pos.y + 1.6 < c.y0) continue;
       const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
       const hx = c.hw + f.radius, hz = c.hd + f.radius;
       if (Math.abs(dx) < hx && Math.abs(dz) < hz) {
@@ -1773,6 +1787,8 @@ export class Game {
     let groundY = 0;
     for (const c of this.map.colliders) {
       if (c.h == null) continue;
+      if (c.glass && c.broken) continue;
+      if (c.noWalk) continue;
       const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
       if (Math.abs(dx) < c.hw + f.radius * 0.5 && Math.abs(dz) < c.hd + f.radius * 0.5) {
         if (f.pos.y >= c.h - 0.06 && c.h > groundY) groundY = c.h;
@@ -1792,6 +1808,7 @@ export class Game {
     // ступенька: низкие уступы до 0.5 м проходятся без прыжка
     for (const c of this.map.colliders) {
       if (c.h == null || c.h > 0.55) continue;
+      if (c.glass && c.broken) continue;
       const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
       const hx = c.hw + f.radius, hz = c.hd + f.radius;
       if (Math.abs(dx) < hx && Math.abs(dz) < hz && f.pos.y < c.h - 0.06 && f.pos.y > c.h - 0.55) {
@@ -2063,6 +2080,12 @@ export class Game {
     let wallDist = range;
     const wallHit = this._raycastWalls(eye, dir, range);
     if (wallHit) wallDist = wallHit.dist;
+    // стекло: первая пуля разбивает его и останавливается сама; следующая летит насквозь
+    if (wallHit && wallHit.glass) {
+      const gl = wallHit.glass;
+      this.effects.glassShards(wallHit.point, dir, gl);
+      this._breakGlass(gl, wallHit.point, dir);
+    }
     // вход в пробитый ящик храним и при промахе (луч вышел за range/в небо)
     const penEntry = (wallHit && wallHit.penEntry) || this._lastPenEntry || null;
     const penMult = wallHit && wallHit.penEntry ? wallHit.pen : (this._lastPenMult || 1);
@@ -2110,8 +2133,13 @@ export class Game {
         best.pawn.f.recoilT = 0.18;
       }
     } else if (wallHit) {
-      this.effects.spark(point, wallHit.normal);
-      if (src === this.player) this.audio.impact();
+      if (wallHit.glass) {
+        // стекло уже разбито выше: осколки и звон, без искры и дырки от пули
+        if (src === this.player) this.audio.glassBreak();
+      } else {
+        this.effects.spark(point, wallHit.normal);
+        if (src === this.player) this.audio.impact();
+      }
     } else if (penEntry) {
       // пуля ушла сквозь ящик и никого не задела — щепки на входе
       this.effects.spark(penEntry.point, penEntry.normal);
@@ -2119,6 +2147,40 @@ export class Game {
     this._shotResult.hit = !!best;
     this._shotResult.head = best ? best.head : false;
     return this._shotResult;
+  }
+
+  /** Разбить стекло (локально + сообщить клиентам, если хост). */
+  _breakGlass(gl, point, dir) {
+    if (!gl || gl.broken) return false;
+    if (this.map && this.map.breakGlass) this.map.breakGlass(gl);
+    if (this.match && this.match.online && this.net && this.net.role === 'host') {
+      this.net.hostEvent({
+        type: 'fxGlass', id: gl.id,
+        x: +(point ? point.x : gl.x).toFixed(2), y: +(point ? point.y : gl.y).toFixed(2), z: +(point ? point.z : gl.z).toFixed(2),
+      });
+    }
+    return true;
+  }
+
+  /** Клиент: стекло разбито хостом (событие fxGlass или снапшот). */
+  onRemoteGlass(e) {
+    if (!e || !this.map) return;
+    const gl = this.map.glassById ? this.map.glassById.get(e.id) : null;
+    if (!gl) return;
+    const wasBroken = gl.broken;
+    const changed = this.map.breakGlass(gl);
+    if (!changed && wasBroken) return;
+    const pos = new THREE.Vector3(e.x != null ? e.x : gl.x, e.y != null ? e.y : gl.y, e.z != null ? e.z : gl.z);
+    const me = this.player;
+    if (me && me.eye) {
+      const d = pos.distanceTo(me.eye);
+      if (d < 34) {
+        let vol = Math.max(0.15, 1 - d / 36);
+        if (!this.map.grid.lineOfSight(pos.x, pos.z, me.pos.x, me.pos.z)) vol *= 0.55;
+        this.audio.glassBreak(vol);
+      }
+    }
+    this.effects.glassShards(pos, null, gl);
   }
 
   /** Точка внутри дымового облака (кроме огня)? Пули и обзор сквозь дым не проходят. */
@@ -2197,10 +2259,22 @@ export class Game {
         this._tmpHitNormal.set(px - x, 0, pz - z).normalize();
         return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal, penEntry, pen: penMult };
       }
+      // стекло: целая панель/окно останавливает пулю (её сразу разобьёт _castShot),
+      // разбитое — пропускаем
+      const gl = this.map.glassHit ? this.map.glassHit(x, y, z) : null;
+      if (gl) {
+        this._tmpHitPoint.set(x, y, z);
+        this._tmpHitNormal.set(-dir.x, 0, -dir.z).normalize();
+        return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal, penEntry, pen: penMult, glass: gl };
+      }
       // пропсы
       let hitC = null;
       for (const c of this.map.colliders) {
-        if (Math.abs(x - c.x) < c.hw && Math.abs(z - c.z) < c.hd && y < (c.h || 1.2)) { hitC = c; break; }
+        if (c.glass) continue; // стекло обрабатывается выше (и пропускается после разбития)
+        if (Math.abs(x - c.x) < c.hw && Math.abs(z - c.z) < c.hd && y < (c.h || 1.2)) {
+          if (c.y0 && y < c.y0) continue;
+          hitC = c; break;
+        }
       }
       if (hitC) {
         if (hitC.pen) {
@@ -3156,6 +3230,20 @@ class Effects {
     t.line.visible = true;
     t.mat.opacity = 0.75 * alpha;
     t.life = life; t.max = life; t.alpha = alpha;
+  }
+
+  glassShards(pos, dir, gl) {
+    // осколки: холодные голубоватые брызги + короткий блик, пятно не ставим (стекло само исчезло)
+    const col = this._glassCol || (this._glassCol = new THREE.Color(0.72, 0.9, 0.98));
+    const along = gl && gl.alongZ;
+    for (let i = 0; i < 16; i++) {
+      const v = this._tmpV1.set(rand(-1, 1), rand(-1, 1.2), rand(-1, 1));
+      if (along) v.x *= 1.8; else v.z *= 1.8;
+      v.multiplyScalar(rand(1.2, 3.6));
+      if (dir) v.addScaledVector(dir, rand(0.6, 2.2));
+      this.spawnParticle(pos, v, col, rand(0.025, 0.07), rand(0.25, 0.6));
+    }
+    this.lightBurst(pos, 0xbfe6ff, 2.0, 0.08);
   }
 
   spark(pos, normal) {

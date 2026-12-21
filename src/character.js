@@ -1,4 +1,4 @@
-// Бойцы — буквально антропоморфные члены. Жёлтые — террористы, синие — спецназ.
+﻿// Бойцы — буквально антропоморфные члены. Жёлтые — террористы, синие — спецназ.
 // Модель процедурная: ствол-латhe, головка с венчиком и уретрой, яйца-основание, руки-капсулы.
 
 import * as THREE from 'three';
@@ -109,6 +109,7 @@ export class Fighter {
     this.assists = 0;
     this.money = 800;
     this.weapon = 'knife';
+    this.weaponKind = 'knife';   // 'rifle' | 'pistol' | 'knife' | 'grenade' — для позы рук
     this.weapons = { primary: null, secondary: 'glock', knife: 'knife' };
     this.ammo = {};
     this.reloading = 0;
@@ -252,10 +253,12 @@ export class Fighter {
     }
 
     // ---- оружие в руках ----
-    // (раньше wHolder был на 0.34 м ВПЕРЕДИ тела и оружие висело в воздухе —
-    //  теперь он у правого бока, в руке)
+    // Локальные оси модели: лицо и взгляд — в +Z, правая сторона — в -X
+    // (group разворачивается на 180°, чтобы модель смотрела в -Z мира = aimDir).
+    // Оружие перед грудью справа: дуло вперёд (+Z), рукоять у правой руки.
     const wHolder = new THREE.Group();
-    wHolder.position.set(0.33, 0.70, 0.10);
+    wHolder.position.set(-0.18, 0.64, 0.12);
+    wHolder.rotation.y = Math.PI;
     torso.add(wHolder);
     this.weaponHolder = wHolder;
 
@@ -433,7 +436,9 @@ export class Fighter {
     const amp = Math.min(0.9, 0.25 + sp * 0.16);
 
     this.group.position.set(this.pos.x, this.pos.y + this.bobHeight(), this.pos.z);
-    this.group.rotation.y = this.yaw;
+    // геометрия нарисована «лицом» в +Z, а aimDir при yaw=0 смотрит в -Z:
+    // разворачиваем на 180°, чтобы лицо/оружие/руки смотрели туда же, куда прицел
+    this.group.rotation.y = this.yaw + Math.PI;
 
     const crouchK = this.crouch;
     this.base.position.y = -crouchK * 0.42;
@@ -449,19 +454,34 @@ export class Fighter {
     l0.hip.rotation.x = c * sway * 0.2;
     l1.hip.rotation.x = -c * sway * 0.2;
 
-    // руки: правая «держит» оружие у груди, левая поддерживает
+    // руки: в локальных осях модели (лицо +Z) правая рука — arms[0] (side -1, x=-0.26),
+    // левая — arms[1] (side +1, x=+0.26). Позы подобраны IK-перебором под рукоять
+    // и цевьё так, чтобы кисти лежали на оружии, а локти были разведены вниз-в стороны.
     const aimPitch = Math.max(-0.9, Math.min(0.9, this.pitch));
     const rec = this.recoilT;
-    this.arms[0].shoulder.rotation.x = -1.15 + aimPitch * 0.7 - rec * 0.5;
-    this.arms[0].shoulder.rotation.z = 0.30;
-    this.arms[0].elbow.rotation.x = 1.05 + rec * 0.4;
-    this.arms[1].shoulder.rotation.x = -1.05 + aimPitch * 0.55 - rec * 0.3;
-    this.arms[1].shoulder.rotation.z = -0.55;
-    this.arms[1].elbow.rotation.x = 0.95 + rec * 0.3;
+    const w = this.weaponKind || 'rifle';
+    const long = w === 'rifle' || w === 'smg' || w === 'shotgun' || w === 'sniper' || w === 'lmg';
+    const lift = aimPitch * 0.55;          // при взгляде вверх руки поднимаются вместе со стволом
+    const kick = rec * 0.45;               // отдача: руки чуть подаются назад-вниз
+    this.arms[0].shoulder.rotation.set(-1.9 - lift + kick, 0, 1.45);
+    this.arms[0].elbow.rotation.x = 2.3 + rec * 0.35;
+    if (long) {
+      this.arms[1].shoulder.rotation.set(-1.9 - lift * 0.9 + kick * 0.6, 0, -1.0);
+      this.arms[1].elbow.rotation.x = 0.9 + rec * 0.3;
+    } else if (w === 'knife') {
+      this.arms[1].shoulder.rotation.set(-2.3 - lift * 0.5, 0, -1.5);
+      this.arms[1].elbow.rotation.x = 1.1 + rec * 0.2;
+    } else {
+      // пистолет / граната: левая рука поддерживает рукоять снизу-сбоку
+      this.arms[1].shoulder.rotation.set(-1.8 - lift * 0.8, 0, -1.45);
+      this.arms[1].elbow.rotation.x = 1.15 + rec * 0.3;
+    }
 
-    this.weaponHolder.rotation.x = aimPitch;
-    this.weaponHolder.position.z = 0.34 - rec * 0.12;
-    this.head.rotation.x = 0.035 + aimPitch * 0.35;
+    // ствол смотрит вперёд (+Z локально); rotation.y=PI развернул модель оружия,
+    // поэтому наклон по взгляду — с минусом (положительный x наклонил бы дуло вниз)
+    this.weaponHolder.rotation.set(-aimPitch + rec * 0.12, Math.PI, 0);
+    this.weaponHolder.position.set(-0.18, 0.64, 0.12 - rec * 0.08);
+    this.head.rotation.x = 0.035 - aimPitch * 0.35;
     // ствол покачивается при ходьбе (маятник)
     const bobSway = sp > 0.4 ? 1 : 0;
     this.torso.rotation.z = Math.sin(this.walkPhase * 0.5) * 0.055 * (0.4 + bobSway * 0.6);
@@ -546,3 +566,4 @@ export function hitMarkerSprite() {
   const t = new THREE.CanvasTexture(c);
   return t;
 }
+

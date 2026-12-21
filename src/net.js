@@ -1385,6 +1385,11 @@ export class Net {
     }
     if (e.type === 'fxShot') { this._fxShot(e); return; }
     if (e.type === 'fxNade') { this._fxNade(e); return; }
+    if (e.type === 'fxGlass') {
+      // стекло разбито хостом: осколки/звук у всех (само стекло клиент берёт из снапшота)
+      this.game.onRemoteGlass(e);
+      return;
+    }
     if (e.type === 'fxBoom') {
       const g = this.game;
       g.effects.explosion(new THREE.Vector3(e.x, 0, e.z), 18);

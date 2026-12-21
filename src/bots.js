@@ -638,6 +638,7 @@ export class BotAI {
     const dx = targetPos.x - eye.x, dy = targetPos.y - eye.y, dz = targetPos.z - eye.z;
     for (const c of this.game.map.colliders) {
       if (c.h == null) continue;
+      if (c.glass && c.broken) continue; // разбитое стекло не загораживает бота
       // быстрый отсев по габаритам
       const minX = Math.min(eye.x, targetPos.x), maxX = Math.max(eye.x, targetPos.x);
       const minZ = Math.min(eye.z, targetPos.z), maxZ = Math.max(eye.z, targetPos.z);
@@ -648,7 +649,7 @@ export class BotAI {
       for (let ax = 0; ax < 3 && ok; ax++) {
         const o = ax === 0 ? eye.x : ax === 1 ? eye.y : eye.z;
         const d = ax === 0 ? dx : ax === 1 ? dy : dz;
-        const lo = ax === 0 ? c.x - c.hw : ax === 1 ? 0 : c.z - c.hd;
+        const lo = ax === 0 ? c.x - c.hw : ax === 1 ? (c.y0 || 0) : c.z - c.hd;
         const hi = ax === 0 ? c.x + c.hw : ax === 1 ? c.h : c.z + c.hd;
         if (Math.abs(d) < 1e-6) { if (o < lo || o > hi) ok = false; }
         else {

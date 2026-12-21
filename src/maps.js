@@ -262,6 +262,12 @@ const dust2 = {
     { t: 'crateStack', x: -13.5, z: -28, s: 1.2 },
     { t: 'rubble', x: -38, z: -24, s: 1.0 },
     { t: 'palette', x: -19, z: -26, s: 1.0 },
+    // --- разбиваемые стеклянные переборки (видно, но не пройти; пуля/нож/взрыв разбивают) ---
+    { t: 'glass', x: 33, z: -27, rot: 0, w: 2.8, h: 2.5 },
+    { t: 'glass', x: -7, z: -17, rot: Math.PI / 2, w: 2.8, h: 2.5 },
+    { t: 'glass', x: 1, z: 33, rot: 0, w: 2.8, h: 2.5 },
+    { t: 'glass', x: -19, z: -23, rot: Math.PI / 2, w: 2.8, h: 2.5 },
+    { t: 'glass', x: 4, z: -10, rot: 0, w: 2.8, h: 2.5 },
   ],
   signs: [
     { text: 'A', x: 22, z: -26 },
@@ -515,6 +521,12 @@ const anubis = {
     { t: 'carpet', x: -24, z: -28, w: 2.4, d: 3.0, rot: 0 },
     { t: 'sign', x: -28, z: -24, dir: 'left' },
     { t: 'crateStack', x: -38, z: -26, s: 1.3 },
+    // --- разбиваемые стеклянные переборки ---
+    { t: 'glass', x: -3, z: -15, rot: 0, w: 2.8, h: 2.5 },
+    { t: 'glass', x: 11, z: -21, rot: 0, w: 2.8, h: 2.5 },
+    { t: 'glass', x: -15, z: -25, rot: 0, w: 2.8, h: 2.5 },
+    { t: 'glass', x: 19, z: -27, rot: 0, w: 2.8, h: 2.5 },
+    { t: 'glass', x: -3, z: 35, rot: Math.PI / 2, w: 2.8, h: 2.5 },
   ],
   signs: [
     { text: 'A', x: 20, z: -26 },
@@ -602,9 +614,20 @@ export class MapGrid {
 
   /** Запоминаем высокие пропсы (ящики, стены, колонны): по ним строится навигация. */
   setColliders(colliders) {
-    this._solids = (colliders || []).filter((c) => c && c.h != null && c.h > 0.6);
+    // noWalk (верх окна) и сломанное стекло в навигацию не входят
+    this._defColliders = colliders || [];
+    this._solids = this._defColliders.filter((c) => c && c.h != null && c.h > 0.6 && !c.noWalk && !(c.glass && c.broken));
     this._fineOcc = null;
     this._fineNav.clear();
+    this._nav.clear();
+  }
+
+  /** Сбросить кэш навигации (сломали/восстановили стекло, поменялись проходы). */
+  invalidateNav() {
+    this._solids = (this._defColliders || this._solids).filter((c) => c && c.h != null && c.h > 0.6 && !c.noWalk && !(c.glass && c.broken));
+    this._fineOcc = null;
+    this._fineNav.clear();
+    this._nav.clear();
   }
 
   /** Сетка занятости 1 м с учётом радиуса пауна (0.42 + запас). */
@@ -1120,6 +1143,7 @@ export function buildMap(scene, renderer, def) {
   // ----- мелкие пропсы -----
   const props = [];
   const colliders = []; // для пуль/движения: {x,z,r} либо {x,z,hw,hd,h}
+  const glassSpots = []; // окна-бойницы: сюда попадают разбиваемые стёкла (после батчинга)
   // материалы вывесок-указателей (кэш по тексту/направлению)
   const signTexCache = new Map();
   function signMaterial(text, dir) {
@@ -1240,21 +1264,39 @@ export function buildMap(scene, renderer, def) {
       lintel.castShadow = true;
       g.add(lintel);
     } else if (p.t === 'window') {
-      // окно: глухая стена снизу и сверху, щель посередине простреливается
+      // окно-бойница: глухая стена снизу и сверху, щель посередине простреливается.
+      // Верхняя перекладина тоже в коллайдере (пуля не проходит сквозь глухой верх).
+      // В щель вставлено разбиваемое стекло (см. секцию «стёкла» после батчинга).
       const w = p.w || 3.2, h = p.h || 4.2, sill = p.sill || 1.1, top = p.top || 2.5;
+      setRot();
       const lowH = sill;
       const low = new THREE.Mesh(new THREE.BoxGeometry(w, lowH, 0.5), wallMat);
-      low.position.y = lowH / 2;
+      low.position.set(0, lowH / 2, 0);
       low.castShadow = true; low.receiveShadow = true;
       g.add(low);
       const highH = h - top;
       if (highH > 0.05) {
         const high = new THREE.Mesh(new THREE.BoxGeometry(w, highH, 0.5), wallMat);
-        high.position.y = top + highH / 2;
+        high.position.set(0, top + highH / 2, 0);
         high.castShadow = true; high.receiveShadow = true;
         g.add(high);
       }
-      colliders.push({ x: p.x, z: p.z, hw: w / 2, hd: 0.25, h: lowH });
+      // подоконник
+      const sillM = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.1, 0.66), trimMat);
+      sillM.position.set(0, lowH + 0.02, 0);
+      sillM.castShadow = true; sillM.receiveShadow = true;
+      g.add(sillM);
+      // коллайдеры с учётом поворота: rot 90° — окно тянется вдоль Z, толщина вдоль X
+      const alongZ = Math.abs(Math.sin(GROT)) > 0.5;
+      const chw = alongZ ? 0.25 : w / 2, chd = alongZ ? w / 2 : 0.25;
+      colliders.push({ x: p.x, z: p.z, hw: chw, hd: chd, h: lowH, sill: true, window: true });
+      if (highH > 0.05) colliders.push({ x: p.x, z: p.z, hw: chw, hd: chd, h, y0: top, noWalk: true, window: true });
+      glassSpots.push({ x: p.x, z: p.z, w: w - 0.14, h: top - lowH, y: lowH + (top - lowH) / 2, rot: GROT, alongZ });
+    } else if (p.t === 'glass') {
+      // отдельная разбиваемая стеклянная переборка: меш строится после батчинга,
+      // а коллайдер нужен уже сейчас, чтобы попасть в навигацию ботов
+      const alongZ = Math.abs(Math.sin(GROT)) > 0.5;
+      colliders.push({ x: p.x, z: p.z, hw: alongZ ? 0.12 : (p.w || 2.8) / 2, hd: alongZ ? (p.w || 2.8) / 2 : 0.12, h: p.h || 2.5, glass: true });
     } else if (p.t === 'crateStack') {
       // стопка из 2-3 ящиков разного размера
       const s = p.s || 1.4;
@@ -1998,6 +2040,126 @@ export function buildMap(scene, renderer, def) {
     root.add(mesh);
     mapApi.ripples.push({ on: false, t: 0, dur: 0.9, mesh });
   }
+
+  // ----- разбиваемое стекло: окна-бойницы + отдельные переборки -----
+  // Каждое стекло: { id, x, y, z, hw, hd, alongZ, w, h, mesh, broken }
+  // Стекло в окне: щель между подоконником и верхом; переборка — от пола до 2.6 м.
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x9fc8d8, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.28,
+    clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 1.8,
+    side: THREE.DoubleSide, depthWrite: false,
+  });
+  ownMaterials.push(glassMat);
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a3a28, roughness: 0.75, metalness: 0.1 });
+  ownMaterials.push(frameMat);
+  const glass = [];
+  const addGlass = (x, y, z, w, h, alongZ, rot, framed) => {
+    const id = glass.length;
+    const geo = new THREE.BoxGeometry(alongZ ? 0.06 : w, h, alongZ ? w : 0.06);
+    const mesh = new THREE.Mesh(geo, glassMat);
+    mesh.position.set(x, y, z);
+    mesh.renderOrder = 2;
+    root.add(mesh);
+    if (framed) {
+      // рама: стойки и перекладины — сразу в общий статичный меш не идёт, отдельные боксы
+      const fg = [];
+      const t = 0.12;
+      const mk = (bw, bh, bd, bx, by, bz) => { const b = new THREE.BoxGeometry(bw, bh, bd); b.translate(bx, by, bz); return b; };
+      if (alongZ) {
+        fg.push(mk(t, h + 0.1, t, 0, 0, -w / 2), mk(t, h + 0.1, t, 0, 0, w / 2));
+        fg.push(mk(t, t, w + 0.12, 0, h / 2, 0), mk(t, t, w + 0.12, 0, -h / 2, 0));
+        fg.push(mk(t, t, w, 0, 0, 0));
+      } else {
+        fg.push(mk(t, h + 0.1, t, -w / 2, 0, 0), mk(t, h + 0.1, t, w / 2, 0, 0));
+        fg.push(mk(w + 0.12, t, t, 0, h / 2, 0), mk(w + 0.12, t, t, 0, -h / 2, 0));
+        fg.push(mk(w, t, t, 0, 0, 0));
+      }
+      const fm = mergeGeos(fg);
+      for (const g of fg) g.dispose();
+      const fmesh = new THREE.Mesh(fm, frameMat);
+      fmesh.position.set(x, y, z);
+      fmesh.castShadow = true;
+      if (rot) fmesh.rotation.y = 0;
+      root.add(fmesh);
+      mesh.userData.frame = fmesh;
+    }
+    const rec = { id, x, z, y, w, h, alongZ, hw: alongZ ? 0.12 : w / 2, hd: alongZ ? w / 2 : 0.12, mesh, broken: false };
+    glass.push(rec);
+    mapApi.glass = glass;
+    return rec;
+  };
+  // окна-бойницы (пропсы 'window'): стекло в щели
+  for (const s of glassSpots) {
+    addGlass(s.x, s.y, s.z, s.w, s.h, s.alongZ, s.rot, true);
+  }
+  // отдельные стеклянные переборки из def.props (t: 'glass'): от пола до 2.6
+  for (const p of def.props || []) {
+    if (p.t !== 'glass') continue;
+    const alongZ = Math.abs(Math.sin(p.rot || 0)) > 0.5;
+    const rec = addGlass(p.x, 1.32, p.z, p.w || 2.8, p.h || 2.5, alongZ, p.rot || 0, false);
+    // связываем стекло с его коллайдером (коллайдер уже добавлен в цикле пропсов)
+    for (const c of colliders) {
+      if (c.glass && Math.abs(c.x - p.x) < 0.01 && Math.abs(c.z - p.z) < 0.01) c.glassRec = rec;
+    }
+  }
+  // коллайдеры стёкол: переборки уже добавлены; окна-бойницы коллайдеров не требуют (щель и так между
+  // нижним и верхним коллайдерами окна), но пуля должна знать, что попала в стекло — определяется по glass[].
+  // При разбитии переборки коллайдер не убираем сразу: он помечается broken — пуля проходит (см. _raycastWalls).
+  const glassById = new Map(glass.map((g) => [g.id, g]));
+  mapApi.glassById = glassById;
+  mapApi.glassHit = (x, y, z) => {
+    // попала ли пуля/осколок в целое стекло (запас 0.2 по нормали: шаг луча 0.18)
+    for (const g of glass) {
+      if (g.broken) continue;
+      if (Math.abs(y - g.y) > g.h / 2 + 0.05) continue;
+      if (Math.abs(x - g.x) <= g.hw + 0.2 && Math.abs(z - g.z) <= g.hd + 0.2) return g;
+    }
+    return null;
+  };
+  mapApi.breakGlass = (g) => {
+    if (!g || g.broken) return false;
+    g.broken = true;
+    if (g.mesh) {
+      g.mesh.visible = false;
+      if (g.mesh.userData.frame) g.mesh.userData.frame.visible = false;
+    }
+    // переборка: коллайдер помечаем пробитым (пули/движение сквозь)
+    let hadCol = false;
+    for (const c of colliders) {
+      if (c.glass && Math.abs(c.x - g.x) < 0.01 && Math.abs(c.z - g.z) < 0.01) { c.broken = true; hadCol = true; }
+    }
+    // стекло выбыло — перестроить навигацию ботов (теперь можно ходить сквозь)
+    if (hadCol) grid.invalidateNav();
+    return true;
+  };
+  mapApi.restoreGlass = () => {
+    let changed = false;
+    for (const g of glass) {
+      if (!g.broken) continue;
+      g.broken = false;
+      changed = true;
+      if (g.mesh) {
+        g.mesh.visible = true;
+        if (g.mesh.userData.frame) g.mesh.userData.frame.visible = true;
+      }
+      for (const c of colliders) {
+        if (c.glass && Math.abs(c.x - g.x) < 0.01 && Math.abs(c.z - g.z) < 0.01) c.broken = false;
+      }
+    }
+    if (changed) grid.invalidateNav();
+  };
+  mapApi.syncGlass = (arr) => {
+    // клиент: массив сломанных id со снапшота
+    if (!arr) return;
+    const broken = new Set(arr);
+    let changed = false;
+    for (const g of glass) {
+      if (broken.has(g.id) && !g.broken) { g.broken = true; changed = true; if (g.mesh) { g.mesh.visible = false; if (g.mesh.userData.frame) g.mesh.userData.frame.visible = false; } for (const c of colliders) if (c.glass && Math.abs(c.x - g.x) < 0.01 && Math.abs(c.z - g.z) < 0.01) c.broken = true; }
+      else if (!broken.has(g.id) && g.broken) { g.broken = false; changed = true; if (g.mesh) { g.mesh.visible = true; if (g.mesh.userData.frame) g.mesh.userData.frame.visible = true; } for (const c of colliders) if (c.glass && Math.abs(c.x - g.x) < 0.01 && Math.abs(c.z - g.z) < 0.01) c.broken = false; }
+    }
+    if (changed) grid.invalidateNav();
+  };
+  mapApi.brokenGlassIds = () => glass.filter((g) => g.broken).map((g) => g.id);
   return mapApi;
 }
 
