@@ -1390,6 +1390,11 @@ export class Net {
       this.game.onRemoteGlass(e);
       return;
     }
+    if (e.type === 'fxDoor') {
+      // дверь открылась/закрылась на хосте: звук у всех (состояние клиент берёт из снапшота)
+      this.game.onRemoteDoor(e);
+      return;
+    }
     if (e.type === 'fxBoom') {
       const g = this.game;
       g.effects.explosion(new THREE.Vector3(e.x, 0, e.z), 18);

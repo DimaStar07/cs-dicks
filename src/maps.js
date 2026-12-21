@@ -114,7 +114,7 @@ const dust2 = {
     { t: 'lamp', x: 16.4, z: -12, rot: Math.PI / 2 },
     { t: 'banner', x: 19.7, z: -7, rot: -Math.PI / 2, w: 1.4, h: 2.1 },
     { t: 'rubble', x: 17, z: -17, s: 0.9 },
-    { t: 'doorFrame', x: 18, z: -20.3, w: 3.6, rot: 0 },
+    { t: 'gate', x: 18, z: -20, w: 3.95, side: -1, lmax: 90, rmax: 90 },
     // --- A site ---
     { t: 'platform', x: 28, z: -26, w: 5, d: 3, h: 0.55 },
     { t: 'stairs', x: 28, z: -23.8, w: 2.4, d: 1.2, h: 0.55 },
@@ -150,7 +150,7 @@ const dust2 = {
     { t: 'crateStack', x: -6.8, z: -34.8, s: 1.3 },
     { t: 'sign', x: 3, z: -38, dir: 'down' },
     { t: 'awning', x: -2, z: -46.2, w: 5, d: 2.2, rot: Math.PI },
-    { t: 'doorFrame', x: -6, z: -32.3, w: 3.4, rot: 0 },
+    { t: 'gate', x: -6, z: -32, w: 3.95, side: -1, lmax: 90, rmax: 90 },
     // --- CT -> A ---
     { t: 'banner', x: 11.7, z: -42, rot: -Math.PI / 2, w: 1.4, h: 2.1 },
     { t: 'crate', x: 10.8, z: -36.2, s: 1.2 },
@@ -160,7 +160,7 @@ const dust2 = {
     { t: 'crate', x: -15.2, z: -34, s: 1.0 },
     { t: 'banner', x: -15.9, z: -37, rot: Math.PI / 2, w: 1.4, h: 2.0 },
     { t: 'crate', x: -15.4, z: -42.8, s: 1.2 },
-    { t: 'doorFrame', x: -14, z: -32.3, w: 3.6, rot: 0 },
+    { t: 'gate', x: -14, z: -32, w: 3.95, side: -1, lmax: 50, rmax: 90 },
     // --- CT -> мид ---
     { t: 'crate', x: -6.8, z: -29.6, s: 1.2 },
     { t: 'banner', x: -7.7, z: -30, rot: Math.PI / 2, w: 1.3, h: 2.0 },
@@ -175,7 +175,7 @@ const dust2 = {
     { t: 'rubble', x: -8, z: -18.5, s: 0.9 },
     { t: 'crate', x: 10.8, z: -13.0, s: 1.2 },
     { t: 'lamp', x: 8.4, z: -18, rot: Math.PI / 2 },
-    { t: 'doorFrame', x: 10, z: -20.3, w: 3.6, rot: 0 },
+    { t: 'gate', x: 10, z: -20, w: 3.95, side: -1, lmax: 90, rmax: 90 },
     // --- мид ---
     { t: 'crate', x: 6.8, z: -10.8, s: 1.3 },
     { t: 'barrel', x: -6.8, z: -8.8 },
@@ -391,7 +391,7 @@ const anubis = {
     { t: 'lamp', x: 16.4, z: -12, rot: Math.PI / 2 },
     { t: 'banner', x: 19.7, z: -5, rot: -Math.PI / 2, w: 1.4, h: 2.0 },
     { t: 'rubble', x: 17, z: -18, s: 0.9 },
-    { t: 'doorFrame', x: 18, z: -20.3, w: 3.6, rot: 0 },
+    { t: 'gate', x: 18, z: -20, w: 3.95, side: -1, lmax: 90, rmax: 90 },
     // --- A site (храм) ---
     { t: 'column', x: 13, z: -27 },
     { t: 'column', x: 27, z: -27 },
@@ -428,7 +428,7 @@ const anubis = {
     { t: 'reeds', x: 3, z: -33.5, s: 0.8 },
     { t: 'carpet', x: 0, z: -38, w: 2.6, d: 3.4, rot: 0 },
     { t: 'sign', x: 3, z: -36, dir: 'down' },
-    { t: 'doorFrame', x: -6, z: -32.3, w: 3.4, rot: 0 },
+    { t: 'gate', x: -6, z: -32, w: 3.95, side: 1, lmax: 90, rmax: 90 },
     // --- CT -> A ---
     { t: 'frieze', x: 11.7, z: -42, rot: -Math.PI / 2, w: 3.8 },
     { t: 'crate', x: 10.8, z: -36.2, s: 1.2 },
@@ -438,7 +438,7 @@ const anubis = {
     { t: 'crate', x: -15.2, z: -34, s: 1.1 },
     { t: 'banner', x: -15.7, z: -42, rot: Math.PI / 2, w: 1.4, h: 2.0 },
     { t: 'frieze', x: -8.3, z: -40.7, rot: Math.PI, w: 3.8 },
-    { t: 'doorFrame', x: -14, z: -32.3, w: 3.6, rot: 0 },
+    { t: 'gate', x: -14, z: -32, w: 3.95, side: -1, lmax: 50, rmax: 90 },
     // --- CT -> мид и мост ---
     { t: 'crate', x: -6.8, z: -29.6, s: 1.2 },
     { t: 'banner', x: -7.7, z: -30.5, rot: Math.PI / 2, w: 1.3, h: 2.0 },
@@ -457,7 +457,7 @@ const anubis = {
     { t: 'crate', x: 2.8, z: -9.2, s: 1.2 },
     { t: 'crate', x: 10.8, z: -14.0, s: 1.2 },
     { t: 'lamp', x: 8.4, z: -18, rot: Math.PI / 2 },
-    { t: 'doorFrame', x: 10, z: -20.3, w: 3.6, rot: 0 },
+    { t: 'gate', x: 10, z: -20, w: 3.95, side: 1, lmax: 90, rmax: 90 },
     // --- канал ---
     { t: 'reeds', x: -14.5, z: 17.0, s: 1.0 },
     { t: 'reeds', x: -1.5, z: 17.2, s: 0.9 },
@@ -614,9 +614,10 @@ export class MapGrid {
 
   /** Запоминаем высокие пропсы (ящики, стены, колонны): по ним строится навигация. */
   setColliders(colliders) {
-    // noWalk (верх окна) и сломанное стекло в навигацию не входят
+    // noWalk (верх окна), сломанное стекло и двери в навигацию не входят:
+    // боты видят проём как открытый и сами распахивают дверь при подходе
     this._defColliders = colliders || [];
-    this._solids = this._defColliders.filter((c) => c && c.h != null && c.h > 0.6 && !c.noWalk && !(c.glass && c.broken));
+    this._solids = this._defColliders.filter((c) => c && c.h != null && c.h > 0.6 && !c.noWalk && !c.door && !(c.glass && c.broken));
     this._fineOcc = null;
     this._fineNav.clear();
     this._nav.clear();
@@ -624,7 +625,7 @@ export class MapGrid {
 
   /** Сбросить кэш навигации (сломали/восстановили стекло, поменялись проходы). */
   invalidateNav() {
-    this._solids = (this._defColliders || this._solids).filter((c) => c && c.h != null && c.h > 0.6 && !c.noWalk && !(c.glass && c.broken));
+    this._solids = (this._defColliders || this._solids).filter((c) => c && c.h != null && c.h > 0.6 && !c.noWalk && !c.door && !(c.glass && c.broken));
     this._fineOcc = null;
     this._fineNav.clear();
     this._nav.clear();
@@ -1144,6 +1145,7 @@ export function buildMap(scene, renderer, def) {
   const props = [];
   const colliders = []; // для пуль/движения: {x,z,r} либо {x,z,hw,hd,h}
   const glassSpots = []; // окна-бойницы: сюда попадают разбиваемые стёкла (после батчинга)
+  const gateSpots = []; // открываемые двупольные двери: меши и коллайдеры строятся после батчинга
   // материалы вывесок-указателей (кэш по тексту/направлению)
   const signTexCache = new Map();
   function signMaterial(text, dir) {
@@ -1263,6 +1265,10 @@ export function buildMap(scene, renderer, def) {
       lintel.position.y = h - 0.17;
       lintel.castShadow = true;
       g.add(lintel);
+    } else if (p.t === 'gate') {
+      // открываемая двупольная дверь в проёме ~4 м: коллайдер на весь проём (закрытая
+      // блокирует движение/пули/обзор), меши створок строятся после батчинга
+      gateSpots.push({ x: p.x, z: p.z, w: p.w || 3.95, side: p.side || 1, lmax: p.lmax || 90, rmax: p.rmax || 90, rot: p.rot || 0 });
     } else if (p.t === 'window') {
       // окно-бойница: глухая стена снизу и сверху, щель посередине простреливается.
       // Верхняя перекладина тоже в коллайдере (пуля не проходит сквозь глухой верх).
@@ -2028,6 +2034,7 @@ export function buildMap(scene, renderer, def) {
         r.mesh.scale.setScalar(0.12 + (1 - k) * 0.7);
         r.mesh.material.opacity = 0.55 * k;
       }
+      if (mapApi._updateDoors) mapApi._updateDoors(dt);
     },
   };
   // пул колец (4 шт): у каждого свой материал — прозрачность затухает отдельно
@@ -2160,6 +2167,151 @@ export function buildMap(scene, renderer, def) {
     if (changed) grid.invalidateNav();
   };
   mapApi.brokenGlassIds = () => glass.filter((g) => g.broken).map((g) => g.id);
+
+  // ----- открываемые двупольные двери в узких проёмах (~4 м) -----
+  // Каждая дверь: коллайдер на весь проём (закрытая блокирует движение/пули/обзор,
+  // открытая пропускается везде как разбитое стекло), створки на петлях у косяков.
+  // Навигация двери не видит (они открываются автоматически при подходе пауна).
+  const doors = [];
+  const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2c, roughness: 0.8, metalness: 0.08 });
+  const doorBandMat = new THREE.MeshStandardMaterial({ color: 0x2c2a28, roughness: 0.55, metalness: 0.55 });
+  ownMaterials.push(doorWoodMat, doorBandMat);
+  const DOOR_H = 2.7;
+  const addDoor = (s) => {
+    const id = doors.length;
+    const w = s.w, x = s.x, z = s.z, hw = w / 2;
+    const len = (w - 0.44) / 2 - 0.02;
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    if (s.rot) g.rotation.y = s.rot;
+    // рама: косяки и притолока
+    g.add(mergedBoxMesh([
+      [0.2, DOOR_H + 0.1, 0.32, -hw + 0.1, (DOOR_H + 0.1) / 2, 0],
+      [0.2, DOOR_H + 0.1, 0.32, hw - 0.1, (DOOR_H + 0.1) / 2, 0],
+      [w + 0.1, 0.24, 0.36, 0, DOOR_H + 0.02, 0],
+    ], woodMat));
+    // наддверная стена до верха стен (4.6 м): закрывает проём сверху и держит пули
+    const hdrY0 = DOOR_H + 0.14, hdrH = WALL_H - hdrY0;
+    if (hdrH > 0.05) {
+      const hdr = mergedBoxMesh([[w + 0.1, hdrH, 0.34, 0, hdrY0 + hdrH / 2, 0]], stoneMat);
+      g.add(hdr);
+      colliders.push({ x, z, hw, hd: 0.17, h: WALL_H, y0: hdrY0, noWalk: true });
+    }
+    // створки: петли на внутренней кромке косяков
+    const hingeL = -hw + 0.22, hingeR = hw - 0.22;
+    const mkLeaf = (hingeX, dirX, maxDeg) => {
+      // dirX = +1 (левая створка растёт от петли в +x), -1 (правая — в -x)
+      const piv = new THREE.Group();
+      piv.position.set(hingeX, 0, 0);
+      // полотно: box от 0 до dirX*len вдоль x
+      const geo = new THREE.BoxGeometry(len, DOOR_H - 0.06, 0.07);
+      // вырезаем филёнки полосами: просто доски-накладки
+      const leaf = new THREE.Mesh(geo, doorWoodMat);
+      leaf.position.set(dirX * len / 2, (DOOR_H - 0.06) / 2 + 0.03, 0);
+      leaf.castShadow = true; leaf.receiveShadow = true;
+      piv.add(leaf);
+      // поперечные железные полосы и ручка
+      const bands = mergedBoxMesh([
+        [len - 0.08, 0.1, 0.085, dirX * len / 2, 0.55, 0],
+        [len - 0.08, 0.1, 0.085, dirX * len / 2, DOOR_H - 0.75, 0],
+        [0.08, 0.26, 0.12, dirX * (len - 0.14), 1.05, 0],
+      ], doorBandMat);
+      piv.add(bands);
+      // филёнка-рамка для читаемости (светлее)
+      const panel = mergedBoxMesh([
+        [len - 0.34, 0.07, 0.085, dirX * len / 2, 0.95, 0],
+        [len - 0.34, 0.07, 0.085, dirX * len / 2, 1.85, 0],
+        [0.07, 0.9, 0.085, dirX * (len / 2 - (len - 0.34) / 2 + 0.035), 1.4, 0],
+        [0.07, 0.9, 0.085, dirX * (len / 2 + (len - 0.34) / 2 - 0.035), 1.4, 0],
+      ], doorBandMat);
+      piv.add(panel);
+      g.add(piv);
+      return { piv, hingeX, dirX, maxDeg, ang: 0 };
+    };
+    const leafL = mkLeaf(hingeL, 1, s.lmax || 90);
+    const leafR = mkLeaf(hingeR, -1, s.rmax || 90);
+    root.add(g);
+    // коллайдер: на весь проём; закрытая дверь блокирует всё, открытая — пропускается
+    const col = { x, z, hw, hd: 0.14, h: DOOR_H, door: true, open: false, id };
+    colliders.push(col);
+    const rec = {
+      id, x, z, w, hw, hd: 0.14, h: DOOR_H, side: s.side || 1, rot: s.rot || 0,
+      open: false, t: 0, hold: 0, col, group: g, leaves: [leafL, leafR], leafLen: len,
+    };
+    doors.push(rec);
+    return rec;
+  };
+  for (const s of gateSpots) addDoor(s);
+  const doorById = new Map(doors.map((d) => [d.id, d]));
+  mapApi.doors = doors;
+  mapApi.doorById = doorById;
+  // Применить визуальное положение створок по прогрессу t (0 — закрыта, 1 — открыта)
+  const applyDoorPose = (d) => {
+    const k = d.t;
+    // плавнее: ease-out
+    const e = 1 - (1 - k) * (1 - k);
+    for (const lf of d.leaves) {
+      // closed: полотно вдоль X (угол 0). open: поворот вокруг Y в сторону side на maxDeg.
+      // Для левой створки (dirX=+1): поворот вокруг Y на +side*angle переводит +x в сторону +z*side
+      // (rotation.y положительный вращает +x к -z; поэтому знак: -side для dirX=+1, +side для dirX=-1)
+      const ang = (lf.maxDeg * Math.PI / 180) * e;
+      lf.ang = ang;
+      lf.piv.rotation.y = (lf.dirX > 0 ? -d.side : d.side) * ang;
+    }
+  };
+  mapApi.openDoor = (d, silent) => {
+    if (!d || d.open) return false;
+    d.open = true;
+    d.col.open = true;
+    applyDoorPose(d);
+    return true;
+  };
+  mapApi.closeDoor = (d, silent) => {
+    if (!d || !d.open) return false;
+    d.open = false;
+    d.col.open = false;
+    applyDoorPose(d);
+    return true;
+  };
+  mapApi.restoreDoors = () => {
+    let changed = false;
+    for (const d of doors) {
+      d.hold = 0;
+      if (d.open) { d.open = false; d.col.open = false; changed = true; }
+      if (d.t !== 0) { d.t = 0; changed = true; }
+      applyDoorPose(d);
+    }
+    return changed;
+  };
+  mapApi.syncDoors = (arr) => {
+    // клиент: массив id открытых дверей со снапшота
+    const openSet = new Set(arr || []);
+    for (const d of doors) {
+      const want = openSet.has(d.id);
+      if (want !== d.open) { d.open = want; d.col.open = want; }
+    }
+  };
+  mapApi.openDoorIds = () => { const out = []; for (const d of doors) if (d.open) out.push(d.id); return out; };
+  mapApi.doorHit = (x, y, z) => {
+    // попала ли пуля в закрытую дверь (запас по нормали 0.2: шаг луча 0.18)
+    for (const d of doors) {
+      if (d.open) continue;
+      if (y > d.h + 0.05) continue;
+      if (Math.abs(x - d.x) <= d.hw + 0.1 && Math.abs(z - d.z) <= 0.34) return d;
+    }
+    return null;
+  };
+  // анимация створок в map.update: t едет к цели open ? 1 : 0
+  mapApi._updateDoors = (dt) => {
+    for (const d of doors) {
+      const target = d.open ? 1 : 0;
+      if (d.t === target) continue;
+      const sp = 5.5; // ~0.18 с на полное открытие
+      if (d.t < target) d.t = Math.min(target, d.t + dt * sp);
+      else d.t = Math.max(target, d.t - dt * sp);
+      applyDoorPose(d);
+    }
+  };
   return mapApi;
 }
 

@@ -639,6 +639,7 @@ export class BotAI {
     for (const c of this.game.map.colliders) {
       if (c.h == null) continue;
       if (c.glass && c.broken) continue; // разбитое стекло не загораживает бота
+      if (c.door && c.open) continue; // открытая дверь не загораживает бота
       // быстрый отсев по габаритам
       const minX = Math.min(eye.x, targetPos.x), maxX = Math.max(eye.x, targetPos.x);
       const minZ = Math.min(eye.z, targetPos.z), maxZ = Math.max(eye.z, targetPos.z);
