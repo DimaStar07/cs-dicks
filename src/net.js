@@ -540,7 +540,7 @@ export class Net {
     if (this.mqtt) this.mqtt.pinBroker(this.mqtt.brokerIdx);
     this.room = {
       code: this.code, hostId: this.id, hostName: this.name,
-      mapId: mapId === 'anubis' ? 'anubis' : 'dust2',
+      mapId: mapId === 'mirage' ? 'mirage' : 'dust2',
       size: size === 3 ? 3 : 5,
       difficulty,
       public: !!isPublic,
@@ -559,7 +559,7 @@ export class Net {
 
   hostSetMap(mapId) {
     if (this.role !== 'host' || !this.room || this.room.status !== 'lobby') return;
-    this.room.mapId = mapId === 'anubis' ? 'anubis' : 'dust2';
+    this.room.mapId = mapId === 'mirage' ? 'mirage' : 'dust2';
     this._publishState();
   }
 
@@ -1388,11 +1388,6 @@ export class Net {
     if (e.type === 'fxGlass') {
       // стекло разбито хостом: осколки/звук у всех (само стекло клиент берёт из снапшота)
       this.game.onRemoteGlass(e);
-      return;
-    }
-    if (e.type === 'fxDoor') {
-      // дверь открылась/закрылась на хосте: звук у всех (состояние клиент берёт из снапшота)
-      this.game.onRemoteDoor(e);
       return;
     }
     if (e.type === 'fxBoom') {

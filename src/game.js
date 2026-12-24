@@ -835,15 +835,12 @@ export class Game {
     if (!m) return;
     // стекло: массив разбитых id (синхронизация с хостом; отсутствует, если всё цело)
     if (this.map && this.map.syncGlass) this.map.syncGlass(s.gl || []);
-    // двери: массив id открытых дверей (синхронизация с хостом)
-    if (this.map && this.map.syncDoors) this.map.syncDoors(s.dr || []);
     if (this._lastSnapRound !== s.rd) {
       const first = this._lastSnapRound === -1;
       this._lastSnapRound = s.rd;
       if (!first) {
         // новый раунд: стёкла и двери восстанавливаются
         if (this.map && this.map.restoreGlass) this.map.restoreGlass();
-        if (this.map && this.map.restoreDoors) this.map.restoreDoors();
         // начало нового раунда у клиента: та же чистка, что и в startRound
         for (const p of this.pawns) { p.roundDead = false; p.plantProgress = 0; p.defuseProgress = 0; p.reloading = 0; p.switchCd = 0; p.recoil.x = 0; p.recoil.y = 0; p.spreadHeat = 0; }
         for (const pr of this.projectiles) {
@@ -1160,8 +1157,6 @@ export class Game {
       pk: (this.pickupQueue || []).map((it) => [it.key, +it.pos.x.toFixed(2), +it.pos.z.toFixed(2)]),
       // разбитые стёкла (id) — клиентам для синхронизации; пусто → не шлём лишнего
       gl: (this.map && this.map.brokenGlassIds && this.map.brokenGlassIds().length) ? this.map.brokenGlassIds() : undefined,
-      // открытые двери (id) — клиентам для синхронизации
-      dr: (this.map && this.map.openDoorIds && this.map.openDoorIds().length) ? this.map.openDoorIds() : undefined,
       // клиенту: его основное/пистолет/гранаты (у клиента нет своего инвентаря)
       inv: this.pawns.map((p) => [p.primary || '', p.secondary || '', p.defuser ? 1 : 0, p.grenades || {}]),
     };
@@ -1295,9 +1290,8 @@ export class Game {
     this.effects.clear();
     this.smokes.length = 0;
     this.decoys.length = 0;
-    // стёкла и двери восстанавливаются к началу раунда
+    // стёкла восстанавливаются к началу раунда
     if (this.map && this.map.restoreGlass) this.map.restoreGlass();
-    if (this.map && this.map.restoreDoors) this.map.restoreDoors();
     // выпавшее за прошлый раунд оружие убираем вместе с мешами
     if (this.pickupQueue) {
       for (const it of this.pickupQueue) {
@@ -1572,74 +1566,9 @@ export class Game {
       p.blind = Math.max(0, p.blind - dt);
       p.shake = Math.max(0, p.shake - dt * 2.4);
     }
-    // двери: авто-открытие при подходе живого пауна, авто-закрытие через 2.5 с после отхода
-    if (!this.netClient) this._updateDoors(dt);
   }
 
-  /** Хост: двери сами распахиваются перед живыми паунами и закрываются, когда все отошли. */
-  _updateDoors(dt) {
-    const doors = (this.map && this.map.doors) || null;
-    if (!doors || !doors.length) return;
-    for (const d of doors) {
-      let near = false;
-      let useNear = false;
-      for (const p of this.pawns) {
-        if (!p.alive) continue;
-        const dx = Math.max(0, Math.abs(p.pos.x - d.x) - d.hw);
-        const dz = Math.max(0, Math.abs(p.pos.z - d.z) - d.hd);
-        const dist = Math.hypot(dx, dz);
-        if (dist < 1.5) near = true;
-        if (dist < 2.0 && p.input && p.input.use) useNear = true;
-      }
-      if (near || useNear) {
-        d.hold = 0;
-        if (!d.open) this._setDoor(d, true);
-      } else if (d.open) {
-        d.hold += dt;
-        if (d.hold >= 2.5) { d.hold = 0; this._setDoor(d, false); }
-      }
-    }
-  }
 
-  _setDoor(d, open) {
-    if (!d || d.open === open) return;
-    if (open) { if (this.map.openDoor) this.map.openDoor(d); } else { if (this.map.closeDoor) this.map.closeDoor(d); }
-    // звук у себя (если близко) и событие клиентам
-    const me = this.player;
-    if (me && me.eye) {
-      const dx = Math.max(0, Math.abs(me.pos.x - d.x) - d.hw);
-      const dz = Math.max(0, Math.abs(me.pos.z - d.z) - d.hd);
-      const dist = Math.hypot(dx, dz);
-      if (dist < 30) {
-        let vol = Math.max(0.15, 1 - dist / 32);
-        if (!this.map.grid.lineOfSight(me.pos.x, me.pos.z, d.x, d.z)) vol *= 0.6;
-        this.audio.door(open, vol);
-      }
-    }
-    if (this.match && this.match.online && this.net && this.net.role === 'host') {
-      this.net.hostEvent({ type: 'fxDoor', id: d.id, open: open ? 1 : 0, x: d.x, z: d.z });
-    }
-  }
-
-  /** Клиент: дверь открылась/закрылась на хосте (событие fxDoor) — проигрываем звук. */
-  onRemoteDoor(e) {
-    if (!e || !this.map || !this.map.doorById) return;
-    const d = this.map.doorById.get(e.id);
-    if (!d) return;
-    const me = this.player;
-    if (me && me.eye) {
-      const dx = Math.max(0, Math.abs(me.pos.x - d.x) - d.hw);
-      const dz = Math.max(0, Math.abs(me.pos.z - d.z) - d.hd);
-      const dist = Math.hypot(dx, dz);
-      if (dist < 30) {
-        let vol = Math.max(0.15, 1 - dist / 32);
-        if (!this.map.grid.lineOfSight(me.pos.x, me.pos.z, d.x, d.z)) vol *= 0.6;
-        this.audio.door(!!e.open, vol);
-      }
-    }
-  }
-
-  // ---------------------------------------------------------------- input
   _applyInput(dt) {
     const p = this.player;
     const k = this.input.keys;
@@ -1830,7 +1759,6 @@ export class Game {
     for (const c of this.map.colliders) {
       if (c.h == null) continue;
       if (c.glass && c.broken) continue; // разбитая переборка проходима
-      if (c.door && c.open) continue; // открытая дверь проходима
       if (c.noWalk) continue; // верх окна: не толкаем, он и так над головой
       if (c.y0 && f.pos.y + 1.6 < c.y0) continue;
       const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
@@ -1860,7 +1788,6 @@ export class Game {
     for (const c of this.map.colliders) {
       if (c.h == null) continue;
       if (c.glass && c.broken) continue;
-      if (c.door && c.open) continue;
       if (c.noWalk) continue;
       const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
       if (Math.abs(dx) < c.hw + f.radius * 0.5 && Math.abs(dz) < c.hd + f.radius * 0.5) {
@@ -1882,7 +1809,6 @@ export class Game {
     for (const c of this.map.colliders) {
       if (c.h == null || c.h > 0.55) continue;
       if (c.glass && c.broken) continue;
-      if (c.door && c.open) continue;
       const dx = f.pos.x - c.x, dz = f.pos.z - c.z;
       const hx = c.hw + f.radius, hz = c.hd + f.radius;
       if (Math.abs(dx) < hx && Math.abs(dz) < hz && f.pos.y < c.h - 0.06 && f.pos.y > c.h - 0.55) {
@@ -2341,18 +2267,10 @@ export class Game {
         this._tmpHitNormal.set(-dir.x, 0, -dir.z).normalize();
         return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal, penEntry, pen: penMult, glass: gl };
       }
-      // закрытая дверь останавливает пулю; открытая — пропускается
-      const dr = this.map.doorHit ? this.map.doorHit(x, y, z) : null;
-      if (dr) {
-        this._tmpHitPoint.set(x, y, z);
-        this._tmpHitNormal.set(-dir.x, 0, -dir.z).normalize();
-        return { dist: t, point: this._tmpHitPoint, normal: this._tmpHitNormal, penEntry, pen: penMult, door: dr };
-      }
       // пропсы
       let hitC = null;
       for (const c of this.map.colliders) {
         if (c.glass) continue; // стекло обрабатывается выше (и пропускается после разбития)
-        if (c.door) continue; // двери обрабатываются выше (doorHit)
         if (Math.abs(x - c.x) < c.hw && Math.abs(z - c.z) < c.hd && y < (c.h || 1.2)) {
           if (c.y0 && y < c.y0) continue;
           hitC = c; break;

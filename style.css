@@ -106,10 +106,10 @@ html, body {
     linear-gradient(135deg, rgba(210,175,120,.22), transparent 60%),
     repeating-linear-gradient(45deg, #6d5838 0 8px, #7c6440 8px 16px);
 }
-.map-thumb.anubis {
+.map-thumb.mirage {
   background:
-    linear-gradient(135deg, rgba(120,170,210,.25), transparent 60%),
-    repeating-linear-gradient(-45deg, #4a4a3c 0 9px, #55553f 9px 18px);
+    linear-gradient(135deg, rgba(245,205,140,.28), transparent 60%),
+    repeating-linear-gradient(-45deg, #7a4a2c 0 9px, #8c5a34 9px 18px);
 }
 .map-name { font-size: 14px; font-weight: 800; letter-spacing: 1.5px; padding: 7px 9px 1px; }
 .map-desc { font-size: 10px; color: var(--muted); padding: 0 9px; letter-spacing: .4px; }

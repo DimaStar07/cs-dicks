@@ -1216,7 +1216,7 @@ function renderRoom(st) {
   $('room-size').querySelectorAll('.lo-btn').forEach((b) => { b.classList.toggle('sel', +b.dataset.size === st.size); b.disabled = !isHost; });
   const players = st.players || [];
   $('room-count').textContent = players.length + '/' + (st.size * 2);
-  const mapName = st.map === 'anubis' ? 'ANUBIS' : 'DUST II';
+  const mapName = st.map === 'mirage' ? 'MIRAGE' : 'DUST II';
   if (!isHost) {
     $('room-wait').textContent = (st.status === 'playing')
       ? 'Матч уже идёт — подключаемся…'
@@ -1266,7 +1266,7 @@ function renderPublicRooms(rooms) {
     return;
   }
   el.innerHTML = list.map((r) => {
-    const mapName = r.map === 'anubis' ? 'ANUBIS' : 'DUST II';
+    const mapName = r.map === 'mirage' ? 'MIRAGE' : 'DUST II';
     const full = r.humans >= r.max;
     const playing = r.status === 'playing';
     return `<div class="pub-row">

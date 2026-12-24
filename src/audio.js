@@ -331,20 +331,6 @@ export class AudioFX {
     this._noiseHit({ dur: 0.7, peak: 0.14, freq: 480, q: 0.5, type: 'lowpass', sweep: 80, delay: 0.05 });
   }
 
-  // дверь: скрип при открытии, глухой стук при закрытии
-  door(open = true, vol = 1) {
-    const v = Math.max(0.1, Math.min(1, vol));
-    if (open) {
-      // скрип: низкий фильтрованный шум с подъёмом тона + короткий тон
-      this._noiseHit({ dur: 0.3, peak: 0.14 * v, freq: 360, q: 2.2, type: 'bandpass', sweep: 720, attack: 0.02 });
-      this._noiseHit({ dur: 0.22, peak: 0.09 * v, freq: 820, q: 3.0, type: 'bandpass', sweep: 480, attack: 0.02, delay: 0.1 });
-      this._tone({ type: 'triangle', f0: 150, f1: 250, dur: 0.26, peak: 0.05 * v, attack: 0.03 });
-    } else {
-      this._noiseHit({ dur: 0.14, peak: 0.2 * v, freq: 240, q: 0.7, type: 'lowpass', sweep: 80, attack: 0.003 });
-      this._tone({ type: 'sine', f0: 110, f1: 62, dur: 0.12, peak: 0.12 * v, attack: 0.002 });
-    }
-  }
-
   // писк заложенной бомбы
   bombBeep(rate = 1) {
     this._tone({ type: 'square', f0: rate > 1.5 ? 2400 : 1900, f1: rate > 1.5 ? 2400 : 1900, dur: 0.055, peak: 0.06, attack: 0.002 });
